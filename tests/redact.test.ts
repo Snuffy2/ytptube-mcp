@@ -152,14 +152,6 @@ describe("redact", () => {
   it.each([
     ['--password ="hunter two"', "--password =[REDACTED]"],
     ["--password :'hunter two'", "--password :[REDACTED]"],
-  ])(
-    "keeps a quoted value after a spaced assignment separator redacted in text: %s",
-    (text, redacted) => {
-      expect(redact(text)).toBe(redacted);
-    },
-  );
-
-  it.each([
     ["--twofactor= --password hunter2", "--twofactor= --password [REDACTED]"],
     [
       "--twofactor:\n--password: hunter2",
@@ -169,8 +161,22 @@ describe("redact", () => {
       "--twofactor=\nAuthorization: Bearer abc.def",
       "--twofactor=\n[REDACTED] [REDACTED]",
     ],
+    [
+      '{"log":"first\\n--password hunter2"}',
+      '{"log":"first\\n--password [REDACTED]"}',
+    ],
+    ['{"log":"--password \\n hunter2"}', '{"log":"--password \\n [REDACTED]"}'],
+    [
+      "--password=demo,Proxy-Authorization: Bearer dummyToken",
+      "--password=[REDACTED] [REDACTED]",
+    ],
+    ["--password=demo,token: dummyToken", "--password=[REDACTED] [REDACTED]"],
+    [
+      'credentials="demoUser:demoPass; Cookie: sid=1"',
+      "credentials=[REDACTED]",
+    ],
   ])(
-    "keeps a later secret redacted after an option without a value: %s",
+    "redacts yt-dlp options and neighboring secrets in text: %s",
     (text, redacted) => {
       expect(redact(text)).toBe(redacted);
     },
@@ -207,15 +213,6 @@ describe("redact", () => {
     const serializedComment = { cli: "# needs --password\n-f best" };
     expect(redact(JSON.stringify(serializedComment))).toBe(
       JSON.stringify(serializedComment),
-    );
-  });
-
-  it("redacts a password option after a serialized newline escape", () => {
-    expect(redact('{"log":"first\\n--password hunter2"}')).toBe(
-      '{"log":"first\\n--password [REDACTED]"}',
-    );
-    expect(redact('{"log":"--password \\n hunter2"}')).toBe(
-      '{"log":"--password \\n [REDACTED]"}',
     );
   });
 
@@ -412,21 +409,6 @@ describe("redact", () => {
       'proxy rejected Proxy-Authorization: Digest username="proxy-user", response="proxy-secret"',
       "proxy rejected Proxy-Authorization: [REDACTED]",
       "proxy-secret",
-    ],
-    [
-      "--password=demo,Proxy-Authorization: Bearer dummyToken",
-      "--password=[REDACTED] [REDACTED]",
-      "dummyToken",
-    ],
-    [
-      "--password=demo,token: dummyToken",
-      "--password=[REDACTED] [REDACTED]",
-      "dummyToken",
-    ],
-    [
-      'credentials="demoUser:demoPass; Cookie: sid=1"',
-      "credentials=[REDACTED]",
-      "demoPass",
     ],
   ])(
     "redacts inline plaintext authorization headers",
