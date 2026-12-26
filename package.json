@@ -1,6 +1,6 @@
 {
   "name": "ytptube-mcp",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Model Context Protocol server for a self-hosted YTPTube instance",
   "keywords": [
     "mcp",
