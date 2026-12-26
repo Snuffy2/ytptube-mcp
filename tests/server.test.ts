@@ -71,6 +71,7 @@ describe("YTPTube MCP tools", () => {
       ["ytptube_queue_control", { action: "pause", ids: ["7"] }],
       ["ytptube_clear_history", { type: "done", ids: ["7"] }],
       ["ytptube_set_history_archive", { id: "7", archived: true }],
+      ["ytptube_archive_task_items", { id: 7 }],
       ["ytptube_generate_task_metadata", { id: 7 }],
       ["ytptube_generate_history_nfo", { id: 7 }],
       [
@@ -486,6 +487,21 @@ describe("YTPTube MCP tools", () => {
     });
   });
 
+  it("archives task items with one long-running request", async () => {
+    const { client, request } = await harness(true);
+
+    await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith("/api/tasks/7/mark", {
+      method: "POST",
+      minTimeoutMs: 300_000,
+    });
+  });
+
   it("requires task names and never forwards unsupported task fields", async () => {
     const { client, request } = await harness(true);
 
@@ -599,6 +615,7 @@ describe("YTPTube MCP tools", () => {
   );
 
   it.each([
+    "ytptube_archive_task_items",
     "ytptube_generate_task_metadata",
     "ytptube_patch_task",
     "ytptube_update_task",
@@ -624,6 +641,7 @@ describe("YTPTube MCP tools", () => {
     "ytptube_retry_history",
     "ytptube_requeue_download",
     "ytptube_set_history_archive",
+    "ytptube_archive_task_items",
     "ytptube_generate_history_nfo",
   ])("publishes %s as potentially destructive", async (name) => {
     const { client } = await harness(false);

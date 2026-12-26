@@ -22,7 +22,8 @@ Ask your MCP client things such as:
 - "List my download presets."
 
 When you deliberately enable write access, it can also add downloads, manage
-the queue and history, update tasks and presets, and generate metadata.
+the queue and history, update tasks and presets, mark a task's videos as
+downloaded, and generate metadata.
 
 ## Features
 
@@ -132,6 +133,12 @@ history and archive changes, task and preset changes, and metadata generation.
 Clearing history does not remove media unless the request explicitly asks for
 it.
 
+`ytptube_archive_task_items` downloads nothing, but future scans skip every
+video it marks, and this server has no tool to undo it for a whole task. It
+lists the task's whole channel or playlist first, so its request timeout is
+always `300000` milliseconds. Your MCP client may also need a longer tool
+timeout for large ones.
+
 ## Available Tools
 
 Every tool name begins with `ytptube_`. Tools marked **Yes** in the Mutating
@@ -165,12 +172,13 @@ request before contacting ytptube.
 
 ### Archive and Metadata Tools
 
-| Tool                             | Description                                                            | Mutating |
-| -------------------------------- | ---------------------------------------------------------------------- | -------- |
-| `ytptube_list_archive`           | List archive entries for a preset, optionally filtered by archive IDs. | No       |
-| `ytptube_set_history_archive`    | Archive or unarchive a history item using its configured archive file. | Yes      |
-| `ytptube_generate_task_metadata` | Generate task metadata, NFO, and image sidecar files.                  | Yes      |
-| `ytptube_generate_history_nfo`   | Generate an NFO sidecar for a completed history item.                  | Yes      |
+| Tool                             | Description                                                                                                        | Mutating |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- |
+| `ytptube_list_archive`           | List archive entries for a preset, optionally filtered by archive IDs.                                             | No       |
+| `ytptube_set_history_archive`    | Archive or unarchive a history item using its configured archive file.                                             | Yes      |
+| `ytptube_archive_task_items`     | Mark every video at a task's URL as downloaded, including ones never downloaded, so they are skipped from then on. | Yes      |
+| `ytptube_generate_task_metadata` | Generate task metadata, NFO, and image sidecar files.                                                              | Yes      |
+| `ytptube_generate_history_nfo`   | Generate an NFO sidecar for a completed history item.                                                              | Yes      |
 
 ### Task Tools
 
