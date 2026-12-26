@@ -75,14 +75,14 @@ function redactCli(value: string): string {
   return value.replace(SHELL_WORD, (word, comment?: string, body?: string) => {
     if (comment !== undefined) return comment + redactCli(body ?? "");
     const bare = word.replace(/["'\\]/g, "");
+    const option = (CLI_SECRET_LONG.exec(bare) ??
+      CLI_SECRET_SHORT.exec(bare))?.[0];
     if (valueExpected) {
       // A lone separator keeps the value pending: "--password = hunter2".
       if (word === ":" || word === "=") return word;
       // A complete secret option cannot be the value: redact it and keep the value
       // pending. An option with an attached value is the value and ends the pending one.
-      valueExpected =
-        (CLI_SECRET_LONG.exec(bare) ?? CLI_SECRET_SHORT.exec(bare))?.[0] ===
-        bare;
+      valueExpected = option === bare;
       return "[REDACTED]";
     }
     if (argumentFollows) {
@@ -93,8 +93,6 @@ function redactCli(value: string): string {
       argumentFollows = true;
       return word;
     }
-    const option = (CLI_SECRET_LONG.exec(bare) ??
-      CLI_SECRET_SHORT.exec(bare))?.[0];
     if (option === undefined) return word;
     if (option === bare) {
       // "--password=" takes the next word only when its "=" ends the raw word;
