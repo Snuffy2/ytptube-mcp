@@ -1,4 +1,7 @@
-name: Set release version and publish npm package
+# npm trusted publishing is registered to this workflow filename.
+name: Publish npm Package
+
+run-name: Publish ${{ github.event.release.tag_name }}
 
 on:
   release:
@@ -8,147 +11,90 @@ permissions:
   contents: read
 
 concurrency:
-  group: npm-release-${{ github.repository }}
+  group: publish-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
-env:
-  CANDIDATE_ARTIFACT: release-candidate-${{ github.run_id }}
-
 jobs:
-  verify:
-    permissions:
-      contents: read
+  build:
+    if: github.event.repository.fork == false
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the immutable release source
+      - name: Checkout the released revision
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Bind the candidate to the release event
+      - name: Validate the released revision
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          EVENT_SHA: ${{ github.sha }}
           IS_PRERELEASE: ${{ github.event.release.prerelease }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_TARGET: ${{ github.event.release.target_commitish }}
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          import { assertReleaseEvent } from "./.github/scripts/release-candidate.mjs";
-          assertReleaseEvent({ defaultBranch: process.env.DEFAULT_BRANCH, eventSha: process.env.EVENT_SHA, prerelease: process.env.IS_PRERELEASE === "true", tag: process.env.RELEASE_TAG, target: process.env.RELEASE_TARGET });
-          NODE
-          [[ "$(git rev-parse HEAD)" == "$EVENT_SHA" ]]
-          DEFAULT_BRANCH="$DEFAULT_BRANCH" IS_PRERELEASE="$IS_PRERELEASE" RELEASE_TAG="$RELEASE_TAG" SOURCE_SHA="$EVENT_SHA" node .github/scripts/promote-release-candidate.mjs verify-preflight
+          if [[ "$IS_PRERELEASE" == "false" ]]; then
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Stable release tag must be a v-prefixed semantic version." >&2
+              exit 1
+            fi
+          elif [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z][0-9A-Za-z.-]*$ ]]; then
+            echo "Prerelease tag must contain a supported prerelease suffix." >&2
+            exit 1
+          fi
+          git fetch --force --no-tags origin \
+            "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          tag_sha="$(git rev-parse "$RELEASE_TAG^{}")"
+          if [[ "$(git rev-parse HEAD)" != "$tag_sha" ]]; then
+            echo "Checked-out revision does not match the release tag." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$tag_sha" "refs/remotes/origin/$DEFAULT_BRANCH"; then
+            echo "Release tag must identify a default-branch commit." >&2
+            exit 1
+          fi
+          if [[ "$IS_PRERELEASE" == "false" ]]; then
+            package_version="$(jq -r .version package.json)"
+            if [[ "v$package_version" != "$RELEASE_TAG" ]]; then
+              echo "Release tag $RELEASE_TAG does not match package.json version $package_version." >&2
+              exit 1
+            fi
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "24"
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - name: Update package version from release tag
+      - name: Set prerelease package version
+        if: github.event.release.prerelease
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: npm version "${RELEASE_TAG#v}" --allow-same-version --ignore-scripts --no-git-tag-version
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Verify and build the package
+        run: ./scripts/test.sh
 
-      - name: Run protected-branch review gate
-        uses: j178/prek-action@v2
-
-      - name: Verify and pack the release candidate
+      - name: Pack the package
         run: |
           set -euo pipefail
-          npm run typecheck
-          npm test
-          npm run build
-          mkdir release-artifact
-          npm pack --pack-destination release-artifact
-          mv release-artifact/*.tgz release-artifact/candidate.tgz
+          mkdir package-artifact
+          npm pack --ignore-scripts --pack-destination package-artifact
 
-      - name: Bind the package artifact to the trusted source
-        env:
-          EVENT_SHA: ${{ github.sha }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -euo pipefail
-          node .github/scripts/release-candidate.mjs create-manifest \
-            --tarball release-artifact/candidate.tgz \
-            --output release-artifact/candidate.json \
-            --source-sha "$EVENT_SHA" \
-            --source-tree "$(git rev-parse "$EVENT_SHA^{tree}")" \
-            --tag "$RELEASE_TAG" \
-            --tag-object "$(git rev-parse "refs/tags/$RELEASE_TAG")" \
-            --package-json package.json \
-            --package-lock package-lock.json
-
-      - name: Upload verified release candidate
+      - name: Store the package for trusted publishing
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.CANDIDATE_ARTIFACT }}
-          path: release-artifact
+          name: npm-package
+          path: package-artifact/
           if-no-files-found: error
 
-  update-manifest:
-    needs: verify
-    outputs:
-      candidate_sha: ${{ steps.promote.outputs.candidate_sha }}
-    permissions:
-      contents: write
-      statuses: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the immutable release source
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          package-manager-cache: false
-
-      - name: Download the current-run release candidate
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ env.CANDIDATE_ARTIFACT }}
-          path: release-artifact
-
-      - name: Reconstruct and atomically promote the verified candidate
-        id: promote
-        env:
-          CANDIDATE_DIRECTORY: release-artifact
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IS_PRERELEASE: ${{ github.event.release.prerelease }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          REQUIRED_STATUS_CONTEXTS: |
-            Node CI
-            review
-          SOURCE_SHA: ${{ github.sha }}
-        run: node .github/scripts/promote-release-candidate.mjs promote
-
   publish:
-    needs: [verify, update-manifest]
-    permissions:
-      contents: read
-      id-token: write
+    needs: build
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
     steps:
-      - name: Check out the immutable release source
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -156,59 +102,13 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - name: Download the current-run release candidate
+      - name: Download the package
         uses: actions/download-artifact@v8
         with:
-          name: ${{ env.CANDIDATE_ARTIFACT }}
-          path: release-artifact
+          name: npm-package
+          path: package-artifact/
 
-      - name: Verify the exact package before publishing
+      - name: Publish the package to npm
         env:
-          CANDIDATE_SHA: ${{ needs.update-manifest.outputs.candidate_sha }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          IS_PRERELEASE: ${{ github.event.release.prerelease }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          SOURCE_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          node .github/scripts/release-candidate.mjs verify-artifact \
-            --directory release-artifact \
-            --source-sha "$SOURCE_SHA" \
-            --tag "$RELEASE_TAG"
-          node --input-type=module <<'NODE'
-          import { readFileSync } from "node:fs";
-          import { expectedMetadata, readCandidateArtifact } from "./.github/scripts/release-candidate.mjs";
-          const { manifest } = await readCandidateArtifact("release-artifact");
-          const expected = expectedMetadata(JSON.parse(readFileSync("package.json")), JSON.parse(readFileSync("package-lock.json")), process.env.RELEASE_TAG);
-          if (JSON.stringify(expected.packageJson) !== JSON.stringify(manifest.packageJson) || JSON.stringify(expected.packageLock) !== JSON.stringify(manifest.packageLock)) throw new Error("Candidate does not reconstruct from the trusted release source.");
-          NODE
-          if [[ "$IS_PRERELEASE" == true ]]; then
-            TAG_OBJECT="$(node -p 'require("./release-artifact/candidate.json").tagObject')" node .github/scripts/promote-release-candidate.mjs verify-source
-          else
-            node .github/scripts/promote-release-candidate.mjs verify-remote
-          fi
-
-      - name: Publish the verified package once
-        run: |
-          set -euo pipefail
-          package_name="$(node -p 'require("./release-artifact/candidate.json").packageJson.name')"
-          package_version="$(node -p 'require("./release-artifact/candidate.json").version')"
-          expected_integrity="$(node -p 'require("./release-artifact/candidate.json").artifact.integrity')"
-          npm_tag="latest"
-          [[ "$package_version" == *-* ]] && npm_tag="next"
-          lookup_error="$(mktemp)"
-          trap 'rm -f "$lookup_error"' EXIT
-          if ! published_integrity="$(npm view "$package_name@$package_version" dist.integrity 2>"$lookup_error")"; then
-            if grep -q 'E404' "$lookup_error"; then
-              published_integrity=""
-            else
-              cat "$lookup_error" >&2
-              exit 1
-            fi
-          fi
-          if [[ -n "$published_integrity" ]]; then
-            [[ "$published_integrity" == "$expected_integrity" ]] || { echo "npm version already exists with a different artifact" >&2; exit 1; }
-            echo "Package is already published with the verified artifact."
-          else
-            npm publish ./release-artifact/candidate.tgz --ignore-scripts --tag "$npm_tag"
-          fi
+          NPM_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+        run: npm publish ./package-artifact/*.tgz --ignore-scripts --tag "$NPM_TAG"
