@@ -47,6 +47,21 @@ describe("YtptubeClient", () => {
     }
   });
 
+  it("omits false query flags, which ytptube can read as true", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ ok: true }));
+    const client = new YtptubeClient(config(), fetchImpl);
+
+    await client.request("info", {
+      query: { force: false, entries: true, offset: 0 },
+    });
+
+    expect(new URL(String(fetchImpl.mock.calls[0]![0])).search).toBe(
+      "?entries=true&offset=0",
+    );
+  });
+
   it("uses the apikey query parameter without an Authorization header", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

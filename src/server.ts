@@ -15,6 +15,13 @@ type ToolHandler = (input: Input) => Promise<unknown>;
 const id = z.union([z.string().min(1), z.number().int().nonnegative()]);
 const numericId = z.number().int().positive();
 const ids = z.array(id).min(1);
+// ytptube treats a filter without a status name, such as "!" or ",", as no filter
+// and would select every record.
+const statusFilter = z
+  .string()
+  .trim()
+  .regex(/[^\s,!]/, "status must include a filter term")
+  .optional();
 const page = z.number().int().min(1).optional();
 const perPage = z.number().int().min(1).max(200).optional();
 const downloadExtras = z
@@ -286,11 +293,7 @@ export function createServer(
     "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. ytptube removes the matching history records and requeues them asynchronously. Items still in their preset's download archive are not requeued; by default their history record becomes a skip record without the filename, so unarchive them first with ytptube_set_history_archive.",
     {
       ids: ids.optional(),
-      status: z
-        .string()
-        .trim()
-        .regex(/[^\s,!]/, "status must include a filter term")
-        .optional(),
+      status: statusFilter,
     },
     ({ ids, status }) => {
       if ((ids === undefined) === (status === undefined))
@@ -347,7 +350,7 @@ export function createServer(
     {
       type: z.enum(["queue", "done"]),
       ids: ids.optional(),
-      status: z.string().min(1).optional(),
+      status: statusFilter,
       delete_media: z.boolean().default(false),
     },
     ({ type, ids, status, delete_media }) => {

@@ -29,7 +29,9 @@ export class YtptubeClient {
     const url = new URL(this.config.baseUrl.origin);
     url.pathname = `${basePath}/${path.replace(/^\//, "")}`;
     for (const [key, value] of Object.entries(options.query ?? {})) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
+      // ytptube reads some flags, such as force=false, as true when present at all.
+      if (value !== undefined && value !== false)
+        url.searchParams.set(key, String(value));
     }
     const headers = new Headers({ Accept: "application/json" });
     if (options.body !== undefined)

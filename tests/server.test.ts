@@ -191,15 +191,18 @@ describe("YTPTube MCP tools", () => {
     },
   );
 
-  it.each([{}, { ids: ["7"], status: "error" }, { status: "!,!" }])(
-    "rejects an invalid bulk retry selection %j without a request",
-    async (arguments_) => {
+  it.each([
+    ["ytptube_retry_history", {}],
+    ["ytptube_retry_history", { ids: ["7"], status: "error" }],
+    ["ytptube_retry_history", { status: "!,!" }],
+    ["ytptube_clear_history", { type: "done", status: "!" }],
+    ["ytptube_clear_history", { type: "queue", status: "," }],
+  ])(
+    "rejects an invalid %s selection %j without a request",
+    async (name, arguments_) => {
       const { client, request } = await harness(true);
 
-      const response = await client.callTool({
-        name: "ytptube_retry_history",
-        arguments: arguments_,
-      });
+      const response = await client.callTool({ name, arguments: arguments_ });
 
       expect(response.isError).toBe(true);
       expect(request).not.toHaveBeenCalled();
