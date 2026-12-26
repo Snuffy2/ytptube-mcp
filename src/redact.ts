@@ -27,16 +27,24 @@ const API_KEY_HEADER = /(\bx-api-key\s*[:=]\s*(?:["'])?)[^\s,"'<>}\]]+/gi;
 const YTPTUBE_KEY = /ytp_[A-Za-z0-9_-]{32,}/g;
 const COOKIE_HEADER = /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gi;
 
-// yt-dlp's password and two-factor options in arbitrary text such as logs. yt-dlp
-// messages also name them in prose ("use the --video-password option"), so a
-// following "and", "or", or "option" is not treated as a value. A ":" or "=" after
-// the option is an assignment, with or without whitespace around it, and is
-// redacted here. Whitespace alone is a separator only when the next word is not a
-// new option line ("-f" after a newline) and not a quote that closes a JSON string
-// after a serialized escape such as "\n", which stands for whitespace in JSON text.
+// yt-dlp's password and two-factor options in arbitrary text such as logs. The
+// attached form ("--password=ab,cd") hides more of its value than SECRET_ASSIGNMENT,
+// so it runs first. The spaced form runs after the assignment and header rules, so it
+// cannot take a label they need ("password:", "Authorization:") as its value.
+const CLI_SECRET_NAME = String.raw`--(?:(?:video-|ap-|client-certificate-)?password|twofactor)`;
+const CLI_SECRET_OPTION = String.raw`(?:(?<![\w-])|(?<=\\[nrt]))${CLI_SECRET_NAME}`;
+// A quote that closes a JSON string does not open a value.
+const CLI_VALUE = String.raw`(?!(?<!\\)"\s*(?:[,}\]]|$))(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*`;
+const CLI_SECRET_ATTACHED = new RegExp(
+  String.raw`(${CLI_SECRET_OPTION}=)(?!\s|$)${CLI_VALUE}`,
+  "g",
+);
+// In JSON text an escape such as "\n" stands for whitespace. Whitespace alone does not
+// introduce a value before prose ("use the --video-password option") or before the
+// next line's option.
 const CLI_WHITESPACE = String.raw`(?:\s|\\+[nrt])`;
-const CLI_SECRET_IN_TEXT = new RegExp(
-  String.raw`((?:(?<![\w-])|(?<=\\[nrt]))--(?:(?:video-|ap-|client-certificate-)?password|twofactor)(?:${CLI_WHITESPACE}*[:=]${CLI_WHITESPACE}*(?!${CLI_WHITESPACE}|$)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=])(?!(?<=(?:[\n\r]|\\+[nr])[^\S\n]*)-)))(?!(?<=\\[nrt])")(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*`,
+const CLI_SECRET_SPACED = new RegExp(
+  String.raw`(${CLI_SECRET_OPTION}(?:${CLI_WHITESPACE}*[:=]\s*(?!\s|$)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=])(?!(?<=(?:[\n\r]|\\+[nr])[^\S\n]*)-)))(?!${CLI_SECRET_NAME}(?![\w-]))${CLI_VALUE}`,
   "g",
 );
 
@@ -70,8 +78,11 @@ function redactCli(value: string): string {
     if (valueExpected) {
       // A lone separator keeps the value pending: "--password = hunter2".
       if (word === ":" || word === "=") return word;
-      // A long secret option cannot be the value: redact it and keep the value pending.
-      valueExpected = CLI_SECRET_LONG.test(bare);
+      // A complete secret option cannot be the value: redact it and keep the value
+      // pending. An option with an attached value is the value and ends the pending one.
+      valueExpected =
+        (CLI_SECRET_LONG.exec(bare) ?? CLI_SECRET_SHORT.exec(bare))?.[0] ===
+        bare;
       return "[REDACTED]";
     }
     if (argumentFollows) {
@@ -176,11 +187,12 @@ function redactString(value: string): string {
     .replace(APIKEY_QUERY, "$1[REDACTED]")
     .replace(ESCAPED_SERIALIZED_SECRET, "$1[REDACTED]$4")
     .replace(SERIALIZED_SECRET, "$1[REDACTED]$4")
-    .replace(CLI_SECRET_IN_TEXT, "$1[REDACTED]")
+    .replace(CLI_SECRET_ATTACHED, "$1[REDACTED]")
     .replace(SECRET_ASSIGNMENT, "$1[REDACTED]")
     .replace(AUTHORIZATION_HEADER, "$1[REDACTED]")
     .replace(API_KEY_HEADER, "$1[REDACTED]")
     .replace(COOKIE_HEADER, "$1[REDACTED]")
+    .replace(CLI_SECRET_SPACED, "$1[REDACTED]")
     .replace(YTPTUBE_KEY, "[REDACTED]");
 }
 

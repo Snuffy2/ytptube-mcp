@@ -158,6 +158,23 @@ describe("redact", () => {
     },
   );
 
+  it.each([
+    ["--twofactor= --password hunter2", "--twofactor= --password [REDACTED]"],
+    [
+      "--twofactor:\n--password: hunter2",
+      "--twofactor:\n--password: [REDACTED]",
+    ],
+    [
+      "--twofactor=\nAuthorization: Bearer abc.def",
+      "--twofactor=\n[REDACTED] [REDACTED]",
+    ],
+  ])(
+    "keeps a later secret redacted after an option without a value: %s",
+    (text, redacted) => {
+      expect(redact(text)).toBe(redacted);
+    },
+  );
+
   it("redacts a password value that follows a dash-led value option", () => {
     expect(redact({ cli: "-I -2 --password hunter2 -f best" })).toEqual({
       cli: "-I -2 --password [REDACTED] -f best",
@@ -215,6 +232,10 @@ describe("redact", () => {
       "--password= [REDACTED] [REDACTED]",
     ],
     ["--password option", "--password [REDACTED]"],
+    [
+      "--password --video-password=abc -p hunter2",
+      "--password [REDACTED] -p [REDACTED]",
+    ],
     ['--password hunter"t w"\\ o', "--password [REDACTED]"],
     ['--password="hunter \\"two\\" x"', "--password=[REDACTED]"],
     ['"--password=hunter two"', "--password=[REDACTED]"],
@@ -274,6 +295,7 @@ describe("redact", () => {
     "use the --video-password  option",
     "Missing value for --password\n",
     '{"log":"Missing value for --password\\n","status":"safe"}',
+    '{"log":"Missing value for --twofactor:","status":"safe"}',
   ])("leaves safe text unchanged: %s", (text) => {
     expect(redact({ title: text })).toEqual({ title: text });
   });
