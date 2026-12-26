@@ -220,6 +220,7 @@ describe("redact", () => {
 
   it.each([
     ["-p hunter2", "-p [REDACTED]"],
+    ["-p strong\u00a0suffix", "-p [REDACTED]"],
     ["-phunter2", "-p[REDACTED]"],
     ["-ip 'hunter two'", "-ip [REDACTED]"],
     ["-2 123456", "-2 [REDACTED]"],
@@ -279,7 +280,7 @@ describe("redact", () => {
 
   it("leaves safe option strings unchanged", () => {
     const cli =
-      '--username me -P /media --paths temp:/tmp -f \'bv[height<=720]+ba\' -o "%(title)s -p 2.%(ext)s" --video-multistreams --proxy socks5://h:1 -I -2 -u me --ppa "-preset fast"';
+      "--username me -P /media --paths temp:/tmp -f 'bv[height<=720]+ba' -o \"%(title)s -p 2.%(ext)s\" --video-multistreams --proxy socks5://h:1 -I -2 -u me --ppa \"-preset fast\" -o '-preview-%(title)s.%(ext)s' -f best";
 
     expect(redact({ cli })).toEqual({ cli });
     expect(redact(JSON.stringify({ cli }))).toBe(JSON.stringify({ cli }));
@@ -293,6 +294,7 @@ describe("redact", () => {
     "Use --username and --password, --netrc-cmd, or --netrc",
     "403 errors without --video-password or session cookie",
     "use the --video-password  option",
+    "Use the --password flag to sign in.",
     "Missing value for --password\n",
     '{"log":"Missing value for --password\\n","status":"safe"}',
     '{"log":"Missing value for --twofactor:","status":"safe"}',
@@ -409,6 +411,11 @@ describe("redact", () => {
       'proxy rejected Proxy-Authorization: Digest username="proxy-user", response="proxy-secret"',
       "proxy rejected Proxy-Authorization: [REDACTED]",
       "proxy-secret",
+    ],
+    [
+      "--password=demo,Proxy-Authorization: Bearer dummyToken",
+      "--password=[REDACTED] [REDACTED]",
+      "dummyToken",
     ],
   ])(
     "redacts inline plaintext authorization headers",
