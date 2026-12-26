@@ -485,7 +485,7 @@ export function createServer(
   );
   register(
     "ytptube_archive_task_items",
-    "Mark every video at a scheduled task's URL as downloaded in its download archive, including videos that were never downloaded. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
+    "Mark every video that a scheduled task's channel or playlist URL lists as downloaded in its download archive, including videos that were never downloaded; ytptube rejects single-video URLs. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
     { id: numericId },
     ({ id }) =>
       call(`/api/tasks/${pathId(id)}/mark`, {
