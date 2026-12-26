@@ -485,7 +485,7 @@ export function createServer(
   );
   register(
     "ytptube_archive_task_items",
-    "Mark every video at a scheduled task's URL as downloaded in its download archive, including videos that were never downloaded. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while.",
+    "Mark every video at a scheduled task's URL as downloaded in its download archive, including videos that were never downloaded. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
     { id: numericId },
     ({ id }) =>
       call(`/api/tasks/${pathId(id)}/mark`, {
@@ -600,10 +600,13 @@ export function createServer(
       preset: z.string().min(1).optional(),
     },
     async (input) => {
-      const { status, condition } = (await call("/api/conditions/test", {
+      const reply = (await call("/api/conditions/test", {
         method: "POST",
         body: input,
-      })) as Input;
+      })) as Input | null;
+      if (typeof reply?.status !== "boolean")
+        throw new Error("ytptube returned no condition test result");
+      const { status, condition } = reply;
       // The reply also carries the video's full metadata, which is very large.
       return { status, condition };
     },
