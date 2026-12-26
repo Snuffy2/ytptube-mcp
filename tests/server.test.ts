@@ -232,6 +232,8 @@ describe("YTPTube MCP tools", () => {
       "/api/toolbox/jobs",
       { query: { status: "failed", page: 2 } },
     ],
+    ["ytptube_list_toolbox_tools", {}, "/api/toolbox/tools", undefined],
+    ["ytptube_get_toolbox_job", { id: 7 }, "/api/toolbox/jobs/7", undefined],
   ])(
     "maps read-only %s inputs with mutations disabled",
     async (name, arguments_, path, options) => {
@@ -242,17 +244,6 @@ describe("YTPTube MCP tools", () => {
       expect(request).toHaveBeenCalledWith(path, options);
     },
   );
-
-  it.each([
-    ["ytptube_list_toolbox_tools", {}, "/api/toolbox/tools"],
-    ["ytptube_get_toolbox_job", { id: 7 }, "/api/toolbox/jobs/7"],
-  ])("reads %s with mutations disabled", async (name, arguments_, path) => {
-    const { client, request } = await harness(false);
-
-    await client.callTool({ name, arguments: arguments_ });
-
-    expect(request.mock.calls.map(([called]) => called)).toEqual([path]);
-  });
 
   it.each([
     ["ytsearch:cats", true],
