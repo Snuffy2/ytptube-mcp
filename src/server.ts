@@ -15,6 +15,9 @@ type ToolHandler = (input: Input) => Promise<unknown>;
 const id = z.union([z.string().min(1), z.number().int().nonnegative()]);
 const numericId = z.number().int().positive();
 const ids = z.array(id).min(1);
+// ytptube lists a task's whole channel or playlist before it answers, and by
+// default allows that extraction at least 70 seconds.
+const ARCHIVE_TASK_TIMEOUT_MS = 300_000;
 // ytptube treats a filter with no status name, such as "!" or ",", as no filter
 // and would select every record. KNOWN_STATUSES lists the status names ytptube
 // records carry.
@@ -425,6 +428,18 @@ export function createServer(
     ({ id, archived }) =>
       call(`/api/history/${pathId(id)}/archive`, {
         method: archived ? "POST" : "DELETE",
+      }),
+    true,
+    true,
+  );
+  register(
+    "ytptube_archive_task_items",
+    "Mark every video at a scheduled task's URL as downloaded in its download archive, including videos that were never downloaded. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while.",
+    { id: numericId },
+    ({ id }) =>
+      call(`/api/tasks/${pathId(id)}/mark`, {
+        method: "POST",
+        minTimeoutMs: ARCHIVE_TASK_TIMEOUT_MS,
       }),
     true,
     true,
