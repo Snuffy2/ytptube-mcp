@@ -35,7 +35,9 @@ const SEARCH_TARGET =
 const inspectTarget = z
   .string()
   .refine(
-    (value) => SEARCH_TARGET.test(value) || httpUrl.safeParse(value).success,
+    (value) =>
+      SEARCH_TARGET.test(value) ||
+      (URL.canParse(value) && httpUrl.safeParse(value).success),
     "Must be an http or https URL, or a yt-dlp search target such as ytsearch5:query",
   );
 const download = z
@@ -284,7 +286,11 @@ export function createServer(
     "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. ytptube removes the matching history records and requeues them asynchronously.",
     {
       ids: ids.optional(),
-      status: z.string().trim().min(1).optional(),
+      status: z
+        .string()
+        .trim()
+        .regex(/[^\s,!]/, "status must include a filter term")
+        .optional(),
     },
     ({ ids, status }) => {
       if ((ids === undefined) === (status === undefined))
@@ -299,7 +305,7 @@ export function createServer(
   );
   register(
     "ytptube_requeue_download",
-    "Move a queued or active download to the back of the queue and leave it paused. An active attempt is stopped first.",
+    'Move a queued or active download to the back of the queue and leave it paused. For an active download, ytptube returns "stopping" and the move and pause happen after the attempt stops; if that attempt finishes with a file, the file and its history record stay and the paused copy gets a new ID.',
     { id },
     ({ id }) => call(`/api/history/${pathId(id)}/requeue`, { method: "POST" }),
     true,

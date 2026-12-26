@@ -191,8 +191,8 @@ describe("YTPTube MCP tools", () => {
     },
   );
 
-  it.each([{}, { ids: ["7"], status: "error" }])(
-    "rejects an ambiguous bulk retry selection %j without a request",
+  it.each([{}, { ids: ["7"], status: "error" }, { status: "!,!" }])(
+    "rejects an invalid bulk retry selection %j without a request",
     async (arguments_) => {
       const { client, request } = await harness(true);
 
