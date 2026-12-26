@@ -48,7 +48,7 @@
     "vitest": "^5.0.0"
   },
   "overrides": {
-    "hono": "^4.13.11",
+    "hono": "^4.13.26",
     "body-parser": "^2.4.0",
     "fast-uri": "^3.1.9",
     "ip-address": "^10.7.4"
