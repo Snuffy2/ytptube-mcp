@@ -112,7 +112,7 @@ describe("redact", () => {
     "--twofactor",
   ])("redacts %s values in option strings and in text", (option) => {
     for (const value of ["hunter2", '"hunter two"', "'hunter two'"]) {
-      for (const separator of [" ", "=", "\n"]) {
+      for (const separator of [" ", "  ", "=", "\n", "\r\n"]) {
         const text = `--username me ${option}${separator}${value} -f best`;
         const expected = `--username me ${option}${separator}[REDACTED] -f best`;
         expect(redact({ cli: text })).toEqual({ cli: expected });
@@ -124,14 +124,62 @@ describe("redact", () => {
           log: expected,
           status: "safe",
         });
-        if (separator !== "\n") {
-          expect(redact(serialized)).toBe(serializedExpected);
-          expect(redact(JSON.stringify(serialized))).toBe(
-            JSON.stringify(serializedExpected),
-          );
-        }
+        expect(redact(serialized)).toBe(serializedExpected);
+        expect(redact(JSON.stringify(serialized))).toBe(
+          JSON.stringify(serializedExpected),
+        );
       }
     }
+  });
+
+  it.each([
+    ["--password= hunter2", "--password= [REDACTED]"],
+    ["--password=\nhunter2", "--password=\n[REDACTED]"],
+    ["--password: hunter2", "--password: [REDACTED]"],
+    ["--video-password : hunter2", "--video-password : [REDACTED]"],
+    ["--password = hunter2", "--password = [REDACTED]"],
+  ])(
+    "keeps the value of a spaced or lone-separator password redacted: %s",
+    (text, redacted) => {
+      expect(redact(text)).toBe(redacted);
+      expect(redact({ cli: text })).toEqual({ cli: redacted });
+    },
+  );
+
+  it("redacts a password value that follows a dash-led value option", () => {
+    expect(redact({ cli: "-I -2 --password hunter2 -f best" })).toEqual({
+      cli: "-I -2 --password [REDACTED] -f best",
+    });
+    expect(redact({ cli: "--playlist-items -2 -p hunter2" })).toEqual({
+      cli: "--playlist-items -2 -p [REDACTED]",
+    });
+  });
+
+  it("redacts a password in a comment line and keeps the options around it", () => {
+    expect(
+      redact({ cli: "-u me\n# password goes after -p\n-p hunter2" }),
+    ).toEqual({ cli: "-u me\n# password goes after -p\n-p [REDACTED]" });
+    expect(
+      redact({ cli: "# don't edit\n-u me -p hunter2\n# it's needed" }),
+    ).toEqual({ cli: "# don't edit\n-u me -p [REDACTED]\n# it's needed" });
+    expect(redact({ cli: "# --password hunter2\n-u me" })).toEqual({
+      cli: "# --password [REDACTED]\n-u me",
+    });
+    expect(redact({ cli: "-p\n# note\nhunter2" })).toEqual({
+      cli: "-p\n# note\n[REDACTED]",
+    });
+    expect(redact({ cli: "-u me -p #secret" })).toEqual({
+      cli: "-u me -p [REDACTED]",
+    });
+  });
+
+  it("redacts a password option after a serialized newline escape", () => {
+    expect(redact('{"log":"first\\n--password hunter2"}')).toBe(
+      '{"log":"first\\n--password [REDACTED]"}',
+    );
+    expect(redact('{"log":"--password \\n hunter2"}')).toBe(
+      '{"log":"--password \\n [REDACTED]"}',
+    );
   });
 
   it.each([
@@ -186,7 +234,7 @@ describe("redact", () => {
 
   it("leaves safe option strings unchanged", () => {
     const cli =
-      "--username me -P /media --paths temp:/tmp -f 'bv[height<=720]+ba' -o \"%(title)s -p 2.%(ext)s\" --video-multistreams --proxy socks5://h:1";
+      '--username me -P /media --paths temp:/tmp -f \'bv[height<=720]+ba\' -o "%(title)s -p 2.%(ext)s" --video-multistreams --proxy socks5://h:1 -I -2 -u me --ppa "-preset fast"';
 
     expect(redact({ cli })).toEqual({ cli });
     expect(redact(JSON.stringify({ cli }))).toBe(JSON.stringify({ cli }));
@@ -199,6 +247,8 @@ describe("redact", () => {
     "This video is protected by a password, use the --video-password option",
     "Use --username and --password, --netrc-cmd, or --netrc",
     "403 errors without --video-password or session cookie",
+    "use the --video-password  option",
+    "Missing value for --password\n",
   ])("leaves safe text unchanged: %s", (text) => {
     expect(redact({ title: text })).toEqual({ title: text });
   });

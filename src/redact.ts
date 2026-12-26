@@ -29,35 +29,60 @@ const COOKIE_HEADER = /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gi;
 
 // yt-dlp's password and two-factor options in arbitrary text such as logs. yt-dlp
 // messages also name them in prose ("use the --video-password option"), so a
-// following "and", "or", or "option" is not treated as a value.
-const CLI_SECRET_IN_TEXT =
-  /((?<![\w-])--(?:(?:video-|ap-|client-certificate-)?password|twofactor)(?:=|\s+(?!(?:and|or|options?)[.,;]?(?:\s|$))))(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*/g;
+// following "and", "or", or "option" is not treated as a value. A lone ":" or "="
+// before whitespace is an assignment for SECRET_ASSIGNMENT. In JSON-encoded text
+// a serialized escape such as "\n" stands for whitespace.
+const CLI_WHITESPACE = String.raw`(?:\s|\\+[nrt])`;
+const CLI_SECRET_IN_TEXT = new RegExp(
+  String.raw`((?:(?<![\w-])|(?<=\\[nrt]))--(?:(?:video-|ap-|client-certificate-)?password|twofactor)(?:=(?=\S)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=](?!\S))))(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*`,
+  "g",
+);
 
 // Fields holding a yt-dlp option string: `cli`, `preset_cli`, and similar.
 const CLI_KEY = /(?:^|_)cli$/i;
 const SERIALIZED_CLI =
   /((?<!\\)(\\*)(["'])(?:\w+_)?cli\2\3\s*:\s*\2(["']))([^]*?)((?<!\\)\2\4|$)/gi;
-// One shell word, which may join quoted and unquoted parts.
+// One shell word, which may join quoted and unquoted parts. ytptube drops lines
+// whose first non-space character is "#" before it splits the string, so such a
+// comment line is matched whole: its marker is kept and the rest is redacted as
+// a string of its own, leaving the option state of the surrounding lines alone.
 const SHELL_WORD =
-  /(?:"(?:\\[^]|[^"\\])*(?:"|$)|'[^']*(?:'|$)|\\(?:[^]|$)|[^\s"'\\])+/g;
+  /(?<![^\n])([^\S\n]*#(?:[^\S\n]|#)*)([^\n]*)|(?:"(?:\\[^]|[^"\\])*(?:"|$)|'[^']*(?:'|$)|\\(?:[^]|$)|[^\s"'\\])+/g;
 // yt-dlp accepts unambiguous prefixes of long options, and a short option may
-// follow bundled switches and be joined to its value (`-ip<value>`).
+// follow bundled switches and be joined to its value (`-ip<value>`). A long
+// option counts only when its name ends the word or is followed by "=".
 const CLI_SECRET_LONG =
-  /^(--(?:pas|tw|video-p|ap-p|client-certificate-p)[a-z]*)(=?)/;
+  /^--(?:pas|tw|video-p|ap-p|client-certificate-p)[a-z]*(?:=|$)/;
 const CLI_SECRET_SHORT = /^(-[hUi46nFqsgejJvwcxk]*[p2])/;
+// Options whose argument may itself start with "-", such as "-I -2" or
+// "--ppa '-preset fast'". The following word is that argument, not an option.
+const ARGUMENT_OPTION =
+  /^(?:-I|--(?:playlist-(?:items|start|end)|ppa|postprocessor-args|downloader-args|external-downloader-args))$/;
 
 function redactCli(value: string): string {
   let valueExpected = false;
-  return value.replace(SHELL_WORD, (word) => {
+  let argumentFollows = false;
+  return value.replace(SHELL_WORD, (word, comment?: string, body?: string) => {
+    if (comment !== undefined) return comment + redactCli(body ?? "");
     if (valueExpected) {
+      // A lone separator keeps the value pending: "--password = hunter2".
+      if (word === ":" || word === "=") return word;
       valueExpected = false;
       return "[REDACTED]";
     }
+    if (argumentFollows) {
+      argumentFollows = false;
+      return word;
+    }
     const bare = word.replace(/["'\\]/g, "");
+    if (ARGUMENT_OPTION.test(bare)) {
+      argumentFollows = true;
+      return word;
+    }
     const option = (CLI_SECRET_LONG.exec(bare) ??
       CLI_SECRET_SHORT.exec(bare))?.[0];
     if (option === undefined) return word;
-    if (option === bare && !option.endsWith("=")) {
+    if (option === bare) {
       valueExpected = true;
       return word;
     }
