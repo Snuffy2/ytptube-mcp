@@ -15,12 +15,41 @@ type ToolHandler = (input: Input) => Promise<unknown>;
 const id = z.union([z.string().min(1), z.number().int().nonnegative()]);
 const numericId = z.number().int().positive();
 const ids = z.array(id).min(1);
-// ytptube treats a filter without a status name, such as "!" or ",", as no filter
-// and would select every record.
+// ytptube treats a filter with no status name, such as "!" or ",", as no filter
+// and would select every record. KNOWN_STATUSES lists the status names ytptube
+// records carry.
+const KNOWN_STATUSES = [
+  "finished",
+  "error",
+  "cancelled",
+  "skip",
+  "not_live",
+  "preparing",
+  "downloading",
+  "postprocessing",
+];
+// Mirrors ytptube's _status_clause: entries are split on commas and trimmed, and
+// an include entry makes the exclusions ignored.
+function isAcceptableStatusFilter(value: string): boolean {
+  const entries = value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  if (!entries.every((entry) => entry.startsWith("!"))) return true;
+  const names = entries
+    .map((entry) => entry.slice(1).trim())
+    .filter((name) => name !== "");
+  return (
+    names.length > 0 && names.every((name) => KNOWN_STATUSES.includes(name))
+  );
+}
 const statusFilter = z
   .string()
   .trim()
-  .regex(/[^\s,!]/, "status must include a filter term")
+  .refine(
+    isAcceptableStatusFilter,
+    `status must name a status; exclusions must be one of: ${KNOWN_STATUSES.join(", ")}`,
+  )
   .optional();
 const page = z.number().int().min(1).optional();
 const perPage = z.number().int().min(1).max(200).optional();
@@ -290,7 +319,7 @@ export function createServer(
   );
   register(
     "ytptube_retry_history",
-    "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. ytptube removes the matching history records and requeues them asynchronously. Items still in their preset's download archive are not requeued; by default their history record becomes a skip record without the filename, so unarchive them first with ytptube_set_history_archive.",
+    "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. History statuses: finished, error, cancelled, skip, not_live. ytptube removes the matching history records and requeues them asynchronously. Items still in their preset's download archive are not requeued; by default their history record becomes a skip record without the filename, so unarchive them first with ytptube_set_history_archive.",
     {
       ids: ids.optional(),
       status: statusFilter,
@@ -346,7 +375,7 @@ export function createServer(
   );
   register(
     "ytptube_clear_history",
-    "Delete queue/history records selected by IDs or a status filter; media deletion is opt-in.",
+    "Delete queue/history records selected by IDs or a status filter; media deletion is opt-in. Status filters for type done use finished, error, cancelled, skip, not_live; for type queue they use preparing, downloading, postprocessing.",
     {
       type: z.enum(["queue", "done"]),
       ids: ids.optional(),

@@ -171,6 +171,18 @@ describe("YTPTube MCP tools", () => {
       { status: "!finished,!skip" },
     ],
     [
+      "ytptube_retry_history",
+      { status: "error,!completed" },
+      "/api/history/retry",
+      { status: "error,!completed" },
+    ],
+    [
+      "ytptube_retry_history",
+      { status: "! finished" },
+      "/api/history/retry",
+      { status: "! finished" },
+    ],
+    [
       "ytptube_requeue_download",
       { id: "a/b" },
       "/api/history/a%2Fb/requeue",
@@ -194,8 +206,15 @@ describe("YTPTube MCP tools", () => {
   it.each([
     ["ytptube_retry_history", {}],
     ["ytptube_retry_history", { ids: ["7"], status: "error" }],
+    ["ytptube_retry_history", { status: "" }],
+    ["ytptube_retry_history", { status: "!" }],
     ["ytptube_retry_history", { status: "!,!" }],
+    ["ytptube_retry_history", { status: "!completed" }],
+    ["ytptube_retry_history", { status: "!finished,!done" }],
     ["ytptube_clear_history", { type: "done", status: "!" }],
+    ["ytptube_clear_history", { type: "done", status: "!completed" }],
+    ["ytptube_clear_history", { type: "done", status: "!finished,!done" }],
+    ["ytptube_clear_history", { type: "done", status: "   " }],
     ["ytptube_clear_history", { type: "queue", status: "," }],
   ])(
     "rejects an invalid %s selection %j without a request",
