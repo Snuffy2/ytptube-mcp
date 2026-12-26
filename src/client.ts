@@ -29,12 +29,18 @@ export class YtptubeClient {
     const url = new URL(this.config.baseUrl.origin);
     url.pathname = `${basePath}/${path.replace(/^\//, "")}`;
     for (const [key, value] of Object.entries(options.query ?? {})) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
+      // ytptube reads some flags, such as force=false, as true when present at all.
+      if (value !== undefined && value !== false)
+        url.searchParams.set(key, String(value));
     }
     const headers = new Headers({ Accept: "application/json" });
     if (options.body !== undefined)
       headers.set("Content-Type", "application/json");
-    if (
+    if (this.config.apiKey !== undefined) {
+      if (this.config.authMode === "apikey")
+        url.searchParams.set("apikey", this.config.apiKey);
+      else headers.set("Authorization", `Bearer ${this.config.apiKey}`);
+    } else if (
       this.config.username !== undefined &&
       this.config.password !== undefined
     ) {

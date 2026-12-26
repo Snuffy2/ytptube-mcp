@@ -22,6 +22,8 @@ const SERIALIZED_HEADER_START =
 const AUTHORIZATION_HEADER =
   /(\b(?:proxy-authorization|authorization)\s*[:=]\s*)[^\r\n]*/gi;
 const API_KEY_HEADER = /(\bx-api-key\s*[:=]\s*(?:["'])?)[^\s,"'<>}\]]+/gi;
+// YTPTube API keys and WebSocket tickets are `ytp_` plus a 43-character token.
+const YTPTUBE_KEY = /ytp_[A-Za-z0-9_-]{32,}/g;
 const COOKIE_HEADER = /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gi;
 
 function redactSerializedHeaders(
@@ -76,7 +78,8 @@ function redactString(value: string): string {
     .replace(SECRET_ASSIGNMENT, "$1[REDACTED]")
     .replace(AUTHORIZATION_HEADER, "$1[REDACTED]")
     .replace(API_KEY_HEADER, "$1[REDACTED]")
-    .replace(COOKIE_HEADER, "$1[REDACTED]");
+    .replace(COOKIE_HEADER, "$1[REDACTED]")
+    .replace(YTPTUBE_KEY, "[REDACTED]");
 }
 
 export function redact(value: unknown, seen = new WeakSet<object>()): unknown {

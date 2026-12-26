@@ -47,6 +47,21 @@ describe("YtptubeClient", () => {
     }
   });
 
+  it("omits false query flags, which ytptube can read as true", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ ok: true }));
+    const client = new YtptubeClient(config(), fetchImpl);
+
+    await client.request("info", {
+      query: { force: false, entries: true, offset: 0 },
+    });
+
+    expect(new URL(String(fetchImpl.mock.calls[0]![0])).search).toBe(
+      "?entries=true&offset=0",
+    );
+  });
+
   it("uses the apikey query parameter without an Authorization header", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -62,6 +77,33 @@ describe("YtptubeClient", () => {
     expect(String(url)).toContain("apikey=dcK%2BOnA%3D");
     expect(new Headers(init?.headers).has("Authorization")).toBe(false);
   });
+
+  it.each([
+    ["basic", "Bearer ytp_key-1", null],
+    ["apikey", null, "ytp_key-1"],
+  ] as const)(
+    "sends an API key unencoded in %s mode",
+    async (authMode, header, query) => {
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ ok: true }));
+      const client = new YtptubeClient(
+        config({
+          username: undefined,
+          password: undefined,
+          apiKey: "ytp_key-1",
+          authMode,
+        }),
+        fetchImpl,
+      );
+
+      await client.request("history");
+
+      const [url, init] = fetchImpl.mock.calls[0]!;
+      expect(new Headers(init?.headers).get("Authorization")).toBe(header);
+      expect(new URL(String(url)).searchParams.get("apikey")).toBe(query);
+    },
+  );
 
   it("maps structured API failures without exposing unrelated response fields", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
