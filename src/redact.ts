@@ -23,7 +23,7 @@ const AUTHORIZATION_HEADER =
   /(\b(?:proxy-authorization|authorization)\s*[:=]\s*)[^\r\n]*/gi;
 const API_KEY_HEADER = /(\bx-api-key\s*[:=]\s*(?:["'])?)[^\s,"'<>}\]]+/gi;
 // YTPTube API keys and WebSocket tickets are `ytp_` plus a 43-character token.
-const YTPTUBE_KEY = /\bytp_[A-Za-z0-9_-]{32,}/g;
+const YTPTUBE_KEY = /ytp_[A-Za-z0-9_-]{32,}/g;
 const COOKIE_HEADER = /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gi;
 
 function redactSerializedHeaders(

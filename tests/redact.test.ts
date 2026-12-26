@@ -76,11 +76,14 @@ describe("redact", () => {
     expect(text).toContain("limit=5");
   });
 
-  it("redacts bare ytptube API keys", () => {
+  it("redacts bare and percent-encoded ytptube API keys", () => {
     const key = `ytp_${"aB3-_".repeat(9).slice(0, 43)}`;
 
     expect(redact(`rejected ${key} for ytp_session`)).toBe(
       "rejected [REDACTED] for ytp_session",
+    );
+    expect(redact(`access log: request%3Fapikey%3D${key}%26limit%3D5`)).toBe(
+      "access log: request%3Fapikey%3D[REDACTED]%26limit%3D5",
     );
   });
 
