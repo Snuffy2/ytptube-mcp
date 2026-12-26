@@ -247,7 +247,8 @@ describe("YTPTube MCP tools", () => {
 
   it.each([
     ["ytsearch:cats", true],
-    ["ytsearchdate100:cats", true],
+    ["nicosearchdate100:cats", true],
+    ["ytsearchdate100:cats", false],
     ["prxseries5:cats", true],
     ["ytsearch0:cats", false],
     ["ytsearch101:cats", false],

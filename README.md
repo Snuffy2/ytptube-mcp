@@ -251,7 +251,7 @@ base URL in the MCP client environment or `.env`, including any proxy prefix.
 
 **Authentication fails.** Confirm the URL is correct for your proxy and that
 either `YTPTUBE_API_KEY` or both `YTPTUBE_USERNAME` and `YTPTUBE_PASSWORD` are
-set. `ytptube_ping` succeeds even with wrong credentials, so test with
+set. On ytptube v2.7.0 and later, `ytptube_ping` succeeds even with wrong credentials, so test with
 `ytptube_live_queue`. Use `basic` unless your ytptube API/proxy specifically
 requires the `apikey` fallback.
 

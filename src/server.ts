@@ -31,7 +31,7 @@ const httpUrl = z
   }, "URL must use http or https");
 // Mirrors ytptube's preview limits: an optional result count from 1 through 100.
 const SEARCH_TARGET =
-  /^(?:[a-z]*search(?:date)?|prxseries|prxstories)(?:[1-9]\d?|100)?:.*\S/;
+  /^(?:[a-z]*search|nicosearchdate|prxseries|prxstories)(?:[1-9]\d?|100)?:.*\S/;
 const inspectTarget = z
   .string()
   .refine(
@@ -178,7 +178,7 @@ export function createServer(
 
   register(
     "ytptube_ping",
-    "Check whether the configured YTPTube API is reachable. This endpoint is public and does not verify credentials.",
+    "Check whether the configured YTPTube API is reachable. On ytptube v2.7.0 and later this endpoint is public and does not verify credentials.",
     {},
     () => call("/api/ping"),
   );
@@ -271,7 +271,7 @@ export function createServer(
   );
   register(
     "ytptube_retry_history_item",
-    "Retry one completed-history item with its saved settings. ytptube removes the history record and requeues it asynchronously; a count of 0 means no item matched.",
+    "Retry one completed-history item with its saved settings. ytptube removes the history record and requeues it asynchronously; a count of 0 means no item matched. If the item is still in its preset's download archive, ytptube does not requeue it and by default replaces its history record with a skip record without the filename, so unarchive it first with ytptube_set_history_archive.",
     { id },
     ({ id }) =>
       call("/api/history/retry", {
@@ -283,7 +283,7 @@ export function createServer(
   );
   register(
     "ytptube_retry_history",
-    "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. ytptube removes the matching history records and requeues them asynchronously.",
+    "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. ytptube removes the matching history records and requeues them asynchronously. Items still in their preset's download archive are not requeued; by default their history record becomes a skip record without the filename, so unarchive them first with ytptube_set_history_archive.",
     {
       ids: ids.optional(),
       status: z
