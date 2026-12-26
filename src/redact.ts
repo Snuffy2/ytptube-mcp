@@ -27,26 +27,24 @@ const API_KEY_HEADER = /(\bx-api-key\s*[:=]\s*(?:["'])?)[^\s,"'<>}\]]+/gi;
 const YTPTUBE_KEY = /ytp_[A-Za-z0-9_-]{32,}/g;
 const COOKIE_HEADER = /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gi;
 
-// yt-dlp's password and two-factor options in arbitrary text such as logs. The
-// header rules run before the attached form ("--password=ab,cd"), so a header label
-// ("Proxy-Authorization:") is redacted before the attached value can consume it. The
-// attached form hides more of its value than SECRET_ASSIGNMENT. The spaced form runs
-// after the assignment and header rules, so it cannot take a label they need
-// ("password:", "Authorization:") as its value.
+// yt-dlp's password and two-factor options in arbitrary text such as logs.
+// CLI_SECRET_ATTACHED takes only a complete quoted value, which SECRET_ASSIGNMENT
+// would cut at an inner quote. CLI_SECRET_IN_TEXT takes every other form and runs after
+// the assignment and header rules, so it cannot hide a label they need ("password:").
 const CLI_SECRET_NAME = String.raw`--(?:(?:video-|ap-|client-certificate-)?password|twofactor)`;
 const CLI_SECRET_OPTION = String.raw`(?:(?<![\w-])|(?<=\\[nrt]))${CLI_SECRET_NAME}`;
-// A quote that closes a JSON string does not open a value.
-const CLI_VALUE = String.raw`(?!(?<!\\)"\s*(?:[,}\]]|$))(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*`;
 const CLI_SECRET_ATTACHED = new RegExp(
-  String.raw`(${CLI_SECRET_OPTION}=)(?!\s|$)${CLI_VALUE}`,
+  String.raw`(${CLI_SECRET_OPTION}=)(\\*["'])[^]*?(?<!\\)\2`,
   "g",
 );
 // In JSON text an escape such as "\n" stands for whitespace. Whitespace alone does not
 // introduce a value before prose ("use the --video-password option") or before the
 // next line's option.
 const CLI_WHITESPACE = String.raw`(?:\s|\\+[nrt])`;
-const CLI_SECRET_SPACED = new RegExp(
-  String.raw`(${CLI_SECRET_OPTION}(?:${CLI_WHITESPACE}*[:=]\s*(?!\s|$)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|flags?|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=])(?!(?<=(?:[\n\r]|\\+[nr])[^\S\n]*)-)))(?!${CLI_SECRET_NAME}(?![\w-]))${CLI_VALUE}`,
+// A quote that closes a JSON string does not open a value. When an earlier rule already
+// redacted the value, only what it left directly behind ("[REDACTED],cd") is taken.
+const CLI_SECRET_IN_TEXT = new RegExp(
+  String.raw`(${CLI_SECRET_OPTION}(?:${CLI_WHITESPACE}*[:=]\s*(?!\s|$)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|flags?|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=])(?!(?<=(?:[\n\r]|\\+[nr])[^\S\n]*)-)))(?!${CLI_SECRET_NAME}(?![\w-]))(?!(?<!\\)"\s*(?:[,}\]]|$))(?:\[REDACTED\][^\s"'\\]*|(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*)`,
   "g",
 );
 
@@ -189,12 +187,12 @@ function redactString(value: string): string {
     .replace(APIKEY_QUERY, "$1[REDACTED]")
     .replace(ESCAPED_SERIALIZED_SECRET, "$1[REDACTED]$4")
     .replace(SERIALIZED_SECRET, "$1[REDACTED]$4")
+    .replace(CLI_SECRET_ATTACHED, "$1[REDACTED]")
+    .replace(SECRET_ASSIGNMENT, "$1[REDACTED]")
     .replace(AUTHORIZATION_HEADER, "$1[REDACTED]")
     .replace(API_KEY_HEADER, "$1[REDACTED]")
     .replace(COOKIE_HEADER, "$1[REDACTED]")
-    .replace(CLI_SECRET_ATTACHED, "$1[REDACTED]")
-    .replace(SECRET_ASSIGNMENT, "$1[REDACTED]")
-    .replace(CLI_SECRET_SPACED, "$1[REDACTED]")
+    .replace(CLI_SECRET_IN_TEXT, "$1[REDACTED]")
     .replace(YTPTUBE_KEY, "[REDACTED]");
 }
 

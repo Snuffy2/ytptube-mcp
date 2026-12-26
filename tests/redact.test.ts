@@ -136,6 +136,7 @@ describe("redact", () => {
     ["--password= hunter2", "--password= [REDACTED]"],
     ["--password=\nhunter2", "--password=\n[REDACTED]"],
     ["--password: hunter2", "--password: [REDACTED]"],
+    ["--password: ab,cd", "--password: [REDACTED]"],
     ["--video-password : hunter2", "--video-password : [REDACTED]"],
     ["--password = hunter2", "--password = [REDACTED]"],
     ["--twofactor = 123456", "--twofactor = [REDACTED]"],
@@ -416,6 +417,16 @@ describe("redact", () => {
       "--password=demo,Proxy-Authorization: Bearer dummyToken",
       "--password=[REDACTED] [REDACTED]",
       "dummyToken",
+    ],
+    [
+      "--password=demo,token: dummyToken",
+      "--password=[REDACTED] [REDACTED]",
+      "dummyToken",
+    ],
+    [
+      'credentials="demoUser:demoPass; Cookie: sid=1"',
+      "credentials=[REDACTED]",
+      "demoPass",
     ],
   ])(
     "redacts inline plaintext authorization headers",
