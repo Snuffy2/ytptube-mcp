@@ -33,6 +33,31 @@ describe("loadConfig", () => {
     );
   });
 
+  it("accepts a ytptube API key without a username and password", () => {
+    expect(
+      loadConfig({
+        YTPTUBE_BASE_URL: "https://ytptube.test",
+        YTPTUBE_API_KEY: "ytp_key-1",
+      }).apiKey,
+    ).toBe("ytp_key-1");
+  });
+
+  it.each([
+    [{ YTPTUBE_API_KEY: "not-a-key" }, "must be a ytptube API key"],
+    [
+      {
+        YTPTUBE_API_KEY: "ytp_key-1",
+        YTPTUBE_USERNAME: "user",
+        YTPTUBE_PASSWORD: "password",
+      },
+      "cannot be combined",
+    ],
+  ])("rejects an unusable API key configuration", (credentials, message) => {
+    expect(() =>
+      loadConfig({ YTPTUBE_BASE_URL: "https://ytptube.test", ...credentials }),
+    ).toThrow(message);
+  });
+
   it("enables mutations only for an explicit true value", () => {
     expect(
       loadConfig({

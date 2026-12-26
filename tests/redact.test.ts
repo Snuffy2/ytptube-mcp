@@ -76,6 +76,14 @@ describe("redact", () => {
     expect(text).toContain("limit=5");
   });
 
+  it("redacts bare ytptube API keys", () => {
+    const key = `ytp_${"aB3-_".repeat(9).slice(0, 43)}`;
+
+    expect(redact(`rejected ${key} for ytp_session`)).toBe(
+      "rejected [REDACTED] for ytp_session",
+    );
+  });
+
   it("removes HTTP URL userinfo while preserving the URL destination", () => {
     expect(
       redact(

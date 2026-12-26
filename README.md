@@ -29,11 +29,11 @@ the queue and history, update tasks and presets, and generate metadata.
 - **Safe by default** — `YTPTUBE_ALLOW_MUTATIONS=false` blocks every
   state-changing request before it reaches ytptube.
 - **Focused API access** — inspect health, configuration, queue/history,
-  archive entries, scheduled tasks, presets, and recent logs.
+  archive entries, scheduled tasks, presets, Toolbox jobs, and recent logs.
 - **Validated inputs** — download and task URLs must use HTTP or HTTPS; write
   tools reject raw yt-dlp CLI strings.
-- **Credential-aware** — authentication is optional, but the username and
-  password must be configured together and sensitive API results are redacted.
+- **Credential-aware** — authentication is optional and accepts a ytptube API
+  key or a username and password. Sensitive API results are redacted.
 - **Small deployment surface** — standard input/output transport and a
   configured ytptube HTTP API; no file browser, shell access, notifications,
   task/preset deletion, or SSE.
@@ -43,7 +43,8 @@ the queue and history, update tasks and presets, and generate metadata.
 ### Prerequisites
 
 - Node.js `^20.19.0` or `>=22.12.0`.
-- A reachable self-hosted ytptube HTTP API.
+- A reachable self-hosted ytptube HTTP API. The tools target ytptube v2.8.6;
+  see [ytptube compatibility](#ytptube-compatibility) for older servers.
 - An MCP-compatible client, such as Codex or Claude Desktop.
 
 ### Install from npm
@@ -85,9 +86,8 @@ command = "ytptube-mcp"
 [mcp_servers.ytptube.env]
 YTPTUBE_BASE_URL = "https://media.example.net/ytptube"
 YTPTUBE_ALLOW_MUTATIONS = "false"
-# Set these two together only when the API requires authentication.
-# YTPTUBE_USERNAME = "your-user"
-# YTPTUBE_PASSWORD = "your-password"
+# Set only when the API requires authentication.
+# YTPTUBE_API_KEY = "ytp_your-key"
 ```
 
 For a source checkout, run its built server with Node. Replace the placeholder
@@ -104,13 +104,14 @@ credentials or store them in shared shell history.
 
 ### Environment variables
 
-| Variable                                  | Required            | Description                                                                                        |
-| ----------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
-| `YTPTUBE_BASE_URL`                        | Yes                 | Root URL of the ytptube API, including any reverse-proxy path prefix.                              |
-| `YTPTUBE_USERNAME` and `YTPTUBE_PASSWORD` | Together, if needed | Optional HTTP API credentials. Providing only one is a configuration error.                        |
-| `YTPTUBE_AUTH_MODE`                       | No                  | `basic` (default) sends HTTP Basic authentication; `apikey` uses the API fallback query parameter. |
-| `YTPTUBE_TIMEOUT_MS`                      | No                  | Request timeout from `100` through `300000` milliseconds; defaults to `30000`.                     |
-| `YTPTUBE_ALLOW_MUTATIONS`                 | No                  | Exact string `true` enables state-changing tools. Defaults to `false`.                             |
+| Variable                                  | Required            | Description                                                                                                        |
+| ----------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `YTPTUBE_BASE_URL`                        | Yes                 | Root URL of the ytptube API, including any reverse-proxy path prefix.                                              |
+| `YTPTUBE_API_KEY`                         | No                  | API key from your ytptube account (ytptube v2.7.0 or later). Cannot be combined with a username and password.      |
+| `YTPTUBE_USERNAME` and `YTPTUBE_PASSWORD` | Together, if needed | Optional HTTP API credentials. Providing only one is a configuration error.                                        |
+| `YTPTUBE_AUTH_MODE`                       | No                  | `basic` (default) sends credentials in the `Authorization` header; `apikey` uses the API fallback query parameter. |
+| `YTPTUBE_TIMEOUT_MS`                      | No                  | Request timeout from `100` through `300000` milliseconds; defaults to `30000`.                                     |
+| `YTPTUBE_ALLOW_MUTATIONS`                 | No                  | Exact string `true` enables state-changing tools. Defaults to `false`.                                             |
 
 ## Safety and write access
 
@@ -126,9 +127,10 @@ it to `false` when you are done.
 YTPTUBE_ALLOW_MUTATIONS=true
 ```
 
-The gate covers download additions/retries, queue controls, history and archive
-changes, task and preset changes, and metadata generation. Clearing history
-does not remove media unless the request explicitly asks for it.
+The gate covers download additions, retries and requeues, queue controls,
+history and archive changes, task and preset changes, and metadata generation.
+Clearing history does not remove media unless the request explicitly asks for
+it.
 
 ## Available Tools
 
@@ -138,26 +140,28 @@ request before contacting ytptube.
 
 ### Health and Inspection Tools
 
-| Tool                               | Description                                                        | Mutating |
-| ---------------------------------- | ------------------------------------------------------------------ | -------- |
-| `ytptube_ping`                     | Check whether the configured ytptube API is reachable.             | No       |
-| `ytptube_get_system_configuration` | Read system configuration with sensitive fields redacted.          | No       |
-| `ytptube_get_ytdlp_options`        | Read the active yt-dlp option configuration.                       | No       |
-| `ytptube_validate_cli_options`     | Parse and validate yt-dlp CLI options without starting a download. | No       |
-| `ytptube_inspect_url`              | Inspect URL metadata without adding it to the download queue.      | No       |
-| `ytptube_list_logs`                | Read recent application logs when file logging is enabled.         | No       |
-| `ytptube_live_queue`               | Read current in-memory queue progress and counts.                  | No       |
+| Tool                               | Description                                                                    | Mutating |
+| ---------------------------------- | ------------------------------------------------------------------------------ | -------- |
+| `ytptube_ping`                     | Check whether the API is reachable; does not verify credentials.               | No       |
+| `ytptube_get_system_configuration` | Read system configuration with sensitive fields redacted.                      | No       |
+| `ytptube_get_ytdlp_options`        | Read the active yt-dlp option configuration.                                   | No       |
+| `ytptube_validate_cli_options`     | Parse and validate yt-dlp CLI options without starting a download.             | No       |
+| `ytptube_inspect_url`              | Inspect a URL or a search target such as `ytsearch5:query` without queuing it. | No       |
+| `ytptube_list_logs`                | Read recent application logs when file logging is enabled.                     | No       |
+| `ytptube_live_queue`               | Read current in-memory queue progress and counts.                              | No       |
 
 ### Queue and History Tools
 
-| Tool                         | Description                                                          | Mutating |
-| ---------------------------- | -------------------------------------------------------------------- | -------- |
-| `ytptube_list_history`       | List a paginated queue or completed-history page.                    | No       |
-| `ytptube_get_history_item`   | Read one queue or history item by ID.                                | No       |
-| `ytptube_add_downloads`      | Add one or more URLs to the download queue.                          | Yes      |
-| `ytptube_retry_history_item` | Requeue a history item using only its saved download-request fields. | Yes      |
-| `ytptube_queue_control`      | Start, pause, force-start, reorder, or cancel queued downloads.      | Yes      |
-| `ytptube_clear_history`      | Delete selected queue/history records; media deletion is opt-in.     | Yes      |
+| Tool                         | Description                                                           | Mutating |
+| ---------------------------- | --------------------------------------------------------------------- | -------- |
+| `ytptube_list_history`       | List a queue or history page, filtered by status or source task ID.   | No       |
+| `ytptube_get_history_item`   | Read one queue or history item by ID.                                 | No       |
+| `ytptube_add_downloads`      | Add one or more URLs to the download queue.                           | Yes      |
+| `ytptube_retry_history_item` | Retry one history item with its saved settings, replacing its record. | Yes      |
+| `ytptube_retry_history`      | Retry history items selected by IDs or a status filter.               | Yes      |
+| `ytptube_requeue_download`   | Move a queued or active download to the back of the queue, paused.    | Yes      |
+| `ytptube_queue_control`      | Start, pause, force-start, reorder, or cancel queued downloads.       | Yes      |
+| `ytptube_clear_history`      | Delete selected queue/history records; media deletion is opt-in.      | Yes      |
 
 ### Archive and Metadata Tools
 
@@ -189,8 +193,31 @@ request before contacting ytptube.
 | `ytptube_patch_preset`  | Partially update a non-default download preset.                   | Yes      |
 | `ytptube_update_preset` | Replace a non-default download preset using the API PUT contract. | Yes      |
 
+### Toolbox Tools
+
+| Tool                         | Description                                                 | Mutating |
+| ---------------------------- | ----------------------------------------------------------- | -------- |
+| `ytptube_list_toolbox_tools` | List Toolbox tools, their availability, and option schemas. | No       |
+| `ytptube_list_toolbox_jobs`  | List Toolbox jobs, optionally filtered by status.           | No       |
+| `ytptube_get_toolbox_job`    | Read a Toolbox job's progress, result, and log.             | No       |
+
+### ytptube compatibility
+
+The tools follow the ytptube v2.8.6 API. These features need at least the
+listed ytptube version:
+
+- v2.7.0: API keys and both retry tools.
+- v2.7.1: `resolve_ids` for task URL inspection.
+- v2.7.3: task `ignore_conditions`.
+- v2.7.4: history `source_id` filter and search-target inspection.
+- v2.8.2: `ytptube_requeue_download` and the Toolbox tools.
+- v2.8.3: preset `max_workers`.
+
 ### Important limits
 
+- Toolbox access is read-only. The server does not submit, cancel, or define
+  Toolbox jobs, and preset tools do not accept `actions`. Updating a preset
+  leaves its saved actions in place.
 - Task URL inspection is a preview; ytptube does not offer a scheduled-task
   "run now" endpoint.
 - Global yt-dlp options are read-only through this server.
@@ -223,8 +250,10 @@ files, GitHub Actions syntax, formatting, and TypeScript types.
 base URL in the MCP client environment or `.env`, including any proxy prefix.
 
 **Authentication fails.** Confirm the URL is correct for your proxy and that
-both `YTPTUBE_USERNAME` and `YTPTUBE_PASSWORD` are set. Use `basic` unless
-your ytptube API/proxy specifically requires the `apikey` fallback.
+either `YTPTUBE_API_KEY` or both `YTPTUBE_USERNAME` and `YTPTUBE_PASSWORD` are
+set. `ytptube_ping` succeeds even with wrong credentials, so test with
+`ytptube_live_queue`. Use `basic` unless your ytptube API/proxy specifically
+requires the `apikey` fallback.
 
 **A mutation is unavailable.** Confirm it is really required, set
 `YTPTUBE_ALLOW_MUTATIONS=true`, restart the MCP client/server, perform the

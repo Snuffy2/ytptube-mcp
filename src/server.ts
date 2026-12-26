@@ -29,6 +29,15 @@ const httpUrl = z
     const protocol = new URL(value).protocol;
     return protocol === "http:" || protocol === "https:";
   }, "URL must use http or https");
+// Mirrors ytptube's preview limits: an optional result count from 1 through 100.
+const SEARCH_TARGET =
+  /^(?:[a-z]*search(?:date)?|prxseries|prxstories)(?:[1-9]\d?|100)?:.*\S/;
+const inspectTarget = z
+  .string()
+  .refine(
+    (value) => SEARCH_TARGET.test(value) || httpUrl.safeParse(value).success,
+    "Must be an http or https URL, or a yt-dlp search target such as ytsearch5:query",
+  );
 const download = z
   .object({
     url: httpUrl,
@@ -47,6 +56,7 @@ const taskFields = {
   preset: z.string().optional(),
   folder: z.string().optional(),
   template: z.string().optional(),
+  ignore_conditions: z.array(z.string().trim().min(1)).optional(),
   auto_start: z.boolean().optional(),
   handler_enabled: z.boolean().optional(),
   enabled: z.boolean().optional(),
@@ -77,6 +87,7 @@ const preset = z
     folder: z.string().optional(),
     template: z.string().optional(),
     cookies: z.string().optional(),
+    max_workers: z.number().int().min(0).max(1000).optional(),
   })
   .strict();
 const presetPatch = preset
@@ -165,7 +176,7 @@ export function createServer(
 
   register(
     "ytptube_ping",
-    "Check whether the configured YTPTube API is reachable.",
+    "Check whether the configured YTPTube API is reachable. This endpoint is public and does not verify credentials.",
     {},
     () => call("/api/ping"),
   );
@@ -192,10 +203,10 @@ export function createServer(
   );
   register(
     "ytptube_inspect_url",
-    "Inspect URL metadata without adding it to the download queue.",
+    "Inspect a URL or yt-dlp search target (for example ytsearch5:query) without adding it to the download queue.",
     z
       .object({
-        url: httpUrl,
+        url: inspectTarget,
         preset: z.string().optional(),
         force: z.boolean().optional(),
         entries: z.boolean().optional(),
@@ -224,13 +235,14 @@ export function createServer(
   );
   register(
     "ytptube_list_history",
-    "List a paginated queue or completed-history page.",
+    "List a paginated queue or completed-history page, optionally filtered by status or source task ID.",
     {
       type: z.enum(["queue", "done"]),
       page,
       per_page: perPage,
       order: z.enum(["ASC", "DESC"]).optional(),
       status: z.string().optional(),
+      source_id: numericId.optional(),
     },
     (input) =>
       call("/api/history", { query: input as RequestOptions["query"] }),
@@ -257,30 +269,40 @@ export function createServer(
   );
   register(
     "ytptube_retry_history_item",
-    "Read a history item and requeue only saved download-request fields.",
+    "Retry one completed-history item with its saved settings. ytptube removes the history record and requeues it asynchronously; a count of 0 means no item matched.",
     { id },
-    async ({ id }) => {
-      const stored = (await call(`/api/history/${pathId(id)}`)) as Record<
-        string,
-        unknown
-      >;
-      const allowed = [
-        "url",
-        "preset",
-        "folder",
-        "cookies",
-        "template",
-        "extras",
-        "auto_start",
-      ] as const;
-      const body = Object.fromEntries(
-        allowed
-          .filter((key) => stored[key] !== undefined)
-          .map((key) => [key, stored[key]]),
-      );
-      download.parse(body);
-      return call("/api/history", { method: "POST", body });
+    ({ id }) =>
+      call("/api/history/retry", {
+        method: "POST",
+        body: { ids: [String(id)] },
+      }),
+    true,
+    true,
+  );
+  register(
+    "ytptube_retry_history",
+    "Retry completed-history items selected by IDs or a status filter such as error or !finished,!skip. ytptube removes the matching history records and requeues them asynchronously.",
+    {
+      ids: ids.optional(),
+      status: z.string().trim().min(1).optional(),
     },
+    ({ ids, status }) => {
+      if ((ids === undefined) === (status === undefined))
+        throw new Error("Provide exactly one of ids or status");
+      return call("/api/history/retry", {
+        method: "POST",
+        body: Array.isArray(ids) ? { ids: ids.map(String) } : { status },
+      });
+    },
+    true,
+    true,
+  );
+  register(
+    "ytptube_requeue_download",
+    "Move a queued or active download to the back of the queue and leave it paused. An active attempt is stopped first.",
+    { id },
+    ({ id }) => call(`/api/history/${pathId(id)}/requeue`, { method: "POST" }),
+    true,
     true,
   );
   register(
@@ -413,6 +435,7 @@ export function createServer(
       preset: z.string().optional(),
       handler: z.string().optional(),
       static_only: z.boolean().default(false),
+      resolve_ids: z.boolean().optional(),
     },
     (input) => call("/api/tasks/inspect", { method: "POST", body: input }),
   );
@@ -502,6 +525,40 @@ export function createServer(
     ({ id, preset: input }) =>
       call(`/api/presets/${pathId(id)}`, { method: "PUT", body: input }),
     true,
+  );
+
+  register(
+    "ytptube_list_toolbox_tools",
+    "List Toolbox tools with their availability and option schemas.",
+    {},
+    () => call("/api/toolbox/tools"),
+  );
+  register(
+    "ytptube_list_toolbox_jobs",
+    "List Toolbox jobs, including those started by preset after-download actions.",
+    {
+      page,
+      per_page: perPage,
+      status: z
+        .enum([
+          "queued",
+          "running",
+          "succeeded",
+          "skipped",
+          "failed",
+          "cancelled",
+          "interrupted",
+        ])
+        .optional(),
+    },
+    (input) =>
+      call("/api/toolbox/jobs", { query: input as RequestOptions["query"] }),
+  );
+  register(
+    "ytptube_get_toolbox_job",
+    "Read a Toolbox job by numeric ID, including its progress, result, and log.",
+    { id: numericId },
+    ({ id }) => call(`/api/toolbox/jobs/${pathId(id)}`),
   );
 
   return server;

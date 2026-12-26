@@ -63,6 +63,33 @@ describe("YtptubeClient", () => {
     expect(new Headers(init?.headers).has("Authorization")).toBe(false);
   });
 
+  it.each([
+    ["basic", "Bearer ytp_key-1", null],
+    ["apikey", null, "ytp_key-1"],
+  ] as const)(
+    "sends an API key unencoded in %s mode",
+    async (authMode, header, query) => {
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ ok: true }));
+      const client = new YtptubeClient(
+        config({
+          username: undefined,
+          password: undefined,
+          apiKey: "ytp_key-1",
+          authMode,
+        }),
+        fetchImpl,
+      );
+
+      await client.request("history");
+
+      const [url, init] = fetchImpl.mock.calls[0]!;
+      expect(new Headers(init?.headers).get("Authorization")).toBe(header);
+      expect(new URL(String(url)).searchParams.get("apikey")).toBe(query);
+    },
+  );
+
   it("maps structured API failures without exposing unrelated response fields", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse(

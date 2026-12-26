@@ -66,6 +66,8 @@ describe("YTPTube MCP tools", () => {
         { items: { url: "https://video.test/watch/1" } },
       ],
       ["ytptube_retry_history_item", { id: "7" }],
+      ["ytptube_retry_history", { ids: ["7"] }],
+      ["ytptube_requeue_download", { id: "7" }],
       ["ytptube_queue_control", { action: "pause", ids: ["7"] }],
       ["ytptube_clear_history", { type: "done", ids: ["7"] }],
       ["ytptube_set_history_archive", { id: "7", archived: true }],
@@ -149,47 +151,165 @@ describe("YTPTube MCP tools", () => {
     );
   });
 
-  it("retries by reading the item and re-queueing only documented download fields", async () => {
-    const { client, request } = await harness(true);
-    request
-      .mockResolvedValueOnce({
-        id: "stored-id",
-        url: "https://video.test/watch/1",
-        preset: "audio",
-        folder: "/media",
-        cookies: "private-cookie",
-        template: "%(title)s",
-        cli: "--no-playlist",
-        extras: { ignore_conditions: ["has_archive"] },
-        auto_start: false,
-        status: "error",
-        created_at: "yesterday",
-        password: "must-not-forward",
-      })
-      .mockResolvedValueOnce({ queued: true });
+  it.each([
+    [
+      "ytptube_retry_history_item",
+      { id: 7 },
+      "/api/history/retry",
+      { ids: ["7"] },
+    ],
+    [
+      "ytptube_retry_history",
+      { ids: [7, "stored-id"] },
+      "/api/history/retry",
+      { ids: ["7", "stored-id"] },
+    ],
+    [
+      "ytptube_retry_history",
+      { status: "!finished,!skip" },
+      "/api/history/retry",
+      { status: "!finished,!skip" },
+    ],
+    [
+      "ytptube_requeue_download",
+      { id: "a/b" },
+      "/api/history/a%2Fb/requeue",
+      undefined,
+    ],
+  ])(
+    "sends %s %j as one server-side request",
+    async (name, arguments_, path, body) => {
+      const { client, request } = await harness(true);
 
-    await client.callTool({
-      name: "ytptube_retry_history_item",
-      arguments: { id: "stored-id" },
-    });
+      await client.callTool({ name, arguments: arguments_ });
 
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(request.mock.calls[0]?.[0]).toBe("/api/history/stored-id");
-    expect(request.mock.calls[1]).toEqual([
+      expect(request).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledWith(path, {
+        method: "POST",
+        ...(body && { body }),
+      });
+    },
+  );
+
+  it.each([{}, { ids: ["7"], status: "error" }])(
+    "rejects an ambiguous bulk retry selection %j without a request",
+    async (arguments_) => {
+      const { client, request } = await harness(true);
+
+      const response = await client.callTool({
+        name: "ytptube_retry_history",
+        arguments: arguments_,
+      });
+
+      expect(response.isError).toBe(true);
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      "ytptube_list_history",
+      { type: "done", source_id: 7 },
       "/api/history",
+      { query: { type: "done", source_id: 7 } },
+    ],
+    [
+      "ytptube_inspect_task_url",
+      { url: "https://video.test/feed", resolve_ids: false },
+      "/api/tasks/inspect",
       {
         method: "POST",
         body: {
-          url: "https://video.test/watch/1",
-          preset: "audio",
-          folder: "/media",
-          cookies: "private-cookie",
-          template: "%(title)s",
-          extras: { ignore_conditions: ["has_archive"] },
-          auto_start: false,
+          url: "https://video.test/feed",
+          static_only: false,
+          resolve_ids: false,
         },
       },
-    ]);
+    ],
+    [
+      "ytptube_list_toolbox_jobs",
+      { status: "failed", page: 2 },
+      "/api/toolbox/jobs",
+      { query: { status: "failed", page: 2 } },
+    ],
+  ])(
+    "maps read-only %s inputs with mutations disabled",
+    async (name, arguments_, path, options) => {
+      const { client, request } = await harness(false);
+
+      await client.callTool({ name, arguments: arguments_ });
+
+      expect(request).toHaveBeenCalledWith(path, options);
+    },
+  );
+
+  it.each([
+    ["ytptube_list_toolbox_tools", {}, "/api/toolbox/tools"],
+    ["ytptube_get_toolbox_job", { id: 7 }, "/api/toolbox/jobs/7"],
+  ])("reads %s with mutations disabled", async (name, arguments_, path) => {
+    const { client, request } = await harness(false);
+
+    await client.callTool({ name, arguments: arguments_ });
+
+    expect(request.mock.calls.map(([called]) => called)).toEqual([path]);
+  });
+
+  it.each([
+    ["ytsearch:cats", true],
+    ["ytsearchdate100:cats", true],
+    ["prxseries5:cats", true],
+    ["ytsearch0:cats", false],
+    ["ytsearch101:cats", false],
+    ["ytsearchall:cats", false],
+    ["ytsearch: ", false],
+    ["data:text/plain,secret", false],
+  ])("inspects search target %j: %s", async (url, accepted) => {
+    const { client, request } = await harness(false);
+
+    const response = await client.callTool({
+      name: "ytptube_inspect_url",
+      arguments: { url },
+    });
+
+    expect(response.isError).toBe(!accepted);
+    expect(request).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  });
+
+  it("forwards clearing task conditions and the preset worker limit", async () => {
+    const { client, request } = await harness(true);
+
+    await client.callTool({
+      name: "ytptube_patch_task",
+      arguments: { id: 7, changes: { ignore_conditions: [] } },
+    });
+    expect(request).toHaveBeenLastCalledWith("/api/tasks/7", {
+      method: "PATCH",
+      body: { ignore_conditions: [] },
+    });
+
+    await client.callTool({
+      name: "ytptube_patch_preset",
+      arguments: { id: 7, changes: { max_workers: 0 } },
+    });
+    expect(request).toHaveBeenLastCalledWith("/api/presets/7", {
+      method: "PATCH",
+      body: { max_workers: 0 },
+    });
+  });
+
+  it.each([
+    { max_workers: 1001 },
+    { actions: { after_download: [{ tool: 1 }] } },
+  ])("rejects unsupported preset changes %j", async (changes) => {
+    const { client, request } = await harness(true);
+
+    const response = await client.callTool({
+      name: "ytptube_patch_preset",
+      arguments: { id: 7, changes },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("preserves only documented download extras and rejects arbitrary or raw CLI extras", async () => {
@@ -421,6 +541,7 @@ describe("YTPTube MCP tools", () => {
         "preset",
         "folder",
         "template",
+        "ignore_conditions",
         "auto_start",
         "handler_enabled",
         "enabled",
@@ -443,6 +564,7 @@ describe("YTPTube MCP tools", () => {
         "folder",
         "template",
         "cookies",
+        "max_workers",
       ]) {
         expect(schema).toContain(`"${field}"`);
       }
@@ -484,6 +606,9 @@ describe("YTPTube MCP tools", () => {
 
   it.each([
     "ytptube_queue_control",
+    "ytptube_retry_history_item",
+    "ytptube_retry_history",
+    "ytptube_requeue_download",
     "ytptube_set_history_archive",
     "ytptube_generate_history_nfo",
   ])("publishes %s as potentially destructive", async (name) => {

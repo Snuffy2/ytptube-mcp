@@ -34,7 +34,11 @@ export class YtptubeClient {
     const headers = new Headers({ Accept: "application/json" });
     if (options.body !== undefined)
       headers.set("Content-Type", "application/json");
-    if (
+    if (this.config.apiKey !== undefined) {
+      if (this.config.authMode === "apikey")
+        url.searchParams.set("apikey", this.config.apiKey);
+      else headers.set("Authorization", `Bearer ${this.config.apiKey}`);
+    } else if (
       this.config.username !== undefined &&
       this.config.password !== undefined
     ) {
