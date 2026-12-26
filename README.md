@@ -140,15 +140,15 @@ request before contacting ytptube.
 
 ### Health and Inspection Tools
 
-| Tool                               | Description                                                                    | Mutating |
-| ---------------------------------- | ------------------------------------------------------------------------------ | -------- |
-| `ytptube_ping`                     | Check whether the API is reachable; does not verify credentials.               | No       |
-| `ytptube_get_system_configuration` | Read system configuration with sensitive fields redacted.                      | No       |
-| `ytptube_get_ytdlp_options`        | Read the active yt-dlp option configuration.                                   | No       |
-| `ytptube_validate_cli_options`     | Parse and validate yt-dlp CLI options without starting a download.             | No       |
-| `ytptube_inspect_url`              | Inspect a URL or a search target such as `ytsearch5:query` without queuing it. | No       |
-| `ytptube_list_logs`                | Read recent application logs when file logging is enabled.                     | No       |
-| `ytptube_live_queue`               | Read current in-memory queue progress and counts.                              | No       |
+| Tool                               | Description                                                                     | Mutating |
+| ---------------------------------- | ------------------------------------------------------------------------------- | -------- |
+| `ytptube_ping`                     | Check whether the API is reachable; v2.7.0 and later do not verify credentials. | No       |
+| `ytptube_get_system_configuration` | Read system configuration with sensitive fields redacted.                       | No       |
+| `ytptube_get_ytdlp_options`        | Read the active yt-dlp option configuration.                                    | No       |
+| `ytptube_validate_cli_options`     | Parse and validate yt-dlp CLI options without starting a download.              | No       |
+| `ytptube_inspect_url`              | Inspect a URL or a search target such as `ytsearch5:query` without queuing it.  | No       |
+| `ytptube_list_logs`                | Read recent application logs when file logging is enabled.                      | No       |
+| `ytptube_live_queue`               | Read current in-memory queue progress and counts.                               | No       |
 
 ### Queue and History Tools
 
