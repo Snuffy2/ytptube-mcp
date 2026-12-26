@@ -95,6 +95,114 @@ describe("redact", () => {
     ).toBe("request failed for https://ytptube.test/api/logs?limit=5#recent");
   });
 
+  it.each(["http", "socks4a", "socks5", "socks5h"])(
+    "removes userinfo from a %s proxy option",
+    (scheme) => {
+      expect(redact(`--proxy ${scheme}://u:hunter2@h:1 -f best`)).toBe(
+        `--proxy ${scheme}://h:1 -f best`,
+      );
+    },
+  );
+
+  it.each([
+    "--password",
+    "--video-password",
+    "--ap-password",
+    "--client-certificate-password",
+    "--twofactor",
+  ])("redacts %s values in option strings and in text", (option) => {
+    for (const value of ["hunter2", '"hunter two"', "'hunter two'"]) {
+      for (const separator of [" ", "=", "\n"]) {
+        const text = `--username me ${option}${separator}${value} -f best`;
+        const expected = `--username me ${option}${separator}[REDACTED] -f best`;
+        expect(redact({ cli: text })).toEqual({ cli: expected });
+        expect(redact(`Invalid options '${text}'.`)).toBe(
+          `Invalid options '${expected}'.`,
+        );
+        const serialized = JSON.stringify({ log: text, status: "safe" });
+        const serializedExpected = JSON.stringify({
+          log: expected,
+          status: "safe",
+        });
+        if (separator !== "\n") {
+          expect(redact(serialized)).toBe(serializedExpected);
+          expect(redact(JSON.stringify(serialized))).toBe(
+            JSON.stringify(serializedExpected),
+          );
+        }
+      }
+    }
+  });
+
+  it.each([
+    ["-p hunter2", "-p [REDACTED]"],
+    ["-phunter2", "-p[REDACTED]"],
+    ["-ip 'hunter two'", "-ip [REDACTED]"],
+    ["-2 123456", "-2 [REDACTED]"],
+    ["-2123456", "-2[REDACTED]"],
+    ["--pass hunter2", "--pass [REDACTED]"],
+    ["--password -hunter2", "--password [REDACTED]"],
+    ["--password option", "--password [REDACTED]"],
+    ['--password hunter"t w"\\ o', "--password [REDACTED]"],
+    ['--password="hunter \\"two\\" x"', "--password=[REDACTED]"],
+    ['"--password=hunter two"', "--password=[REDACTED]"],
+    ['--password "hunter two', "--password [REDACTED]"],
+  ])(
+    "redacts %s in option fields and serialized fields",
+    (secret, redacted) => {
+      // An unterminated quote runs to the end, so only the text before it stays.
+      const suffix = secret.endsWith('"hunter two')
+        ? ""
+        : "\n-P /media -f best";
+      const input = { cli: `-u me ${secret}${suffix}`, status: "safe" };
+      const expected = { cli: `-u me ${redacted}${suffix}`, status: "safe" };
+
+      expect(redact(input)).toEqual(expected);
+      expect(redact({ preset_cli: input.cli })).toEqual({
+        preset_cli: expected.cli,
+      });
+      const once = JSON.stringify(input);
+      expect(redact(`item ${once}`)).toBe(`item ${JSON.stringify(expected)}`);
+      expect(redact(JSON.stringify(once))).toBe(
+        JSON.stringify(JSON.stringify(expected)),
+      );
+    },
+  );
+
+  it("redacts short options in truncated and Python-style serialized fields", () => {
+    expect(redact('{"cli":"-f best -p hunter2')).toBe(
+      '{"cli":"-f best -p [REDACTED]',
+    );
+    expect(redact("{'cli': '-p \"hunter two\" -f best', 'id': 1}")).toBe(
+      "{'cli': '-p [REDACTED] -f best', 'id': 1}",
+    );
+  });
+
+  it("redacts the parsed two-factor option", () => {
+    expect(redact({ opts: { twofactor: "123456", format: "best" } })).toEqual({
+      opts: { twofactor: "[REDACTED]", format: "best" },
+    });
+  });
+
+  it("leaves safe option strings unchanged", () => {
+    const cli =
+      "--username me -P /media --paths temp:/tmp -f 'bv[height<=720]+ba' -o \"%(title)s -p 2.%(ext)s\" --video-multistreams --proxy socks5://h:1";
+
+    expect(redact({ cli })).toEqual({ cli });
+    expect(redact(JSON.stringify({ cli }))).toBe(JSON.stringify({ cli }));
+  });
+
+  it.each([
+    "The password must be long; reset your password today",
+    "mkdir -p /media/videos && head -2 list.txt",
+    "Countdown -2 and -p explained",
+    "This video is protected by a password, use the --video-password option",
+    "Use --username and --password, --netrc-cmd, or --netrc",
+    "403 errors without --video-password or session cookie",
+  ])("leaves safe text unchanged: %s", (text) => {
+    expect(redact({ title: text })).toEqual({ title: text });
+  });
+
   it("redacts serialized authentication and API key headers without removing safe text", () => {
     const secrets = [
       "basic-secret",
