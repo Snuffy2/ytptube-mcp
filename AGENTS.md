@@ -14,6 +14,5 @@
 - Every pull request title must begin with a Conventional Commit prefix accepted
   by `.github/workflows/semantic-pull-request.yml`, such as `fix:`, `feat:`, or
   `deps:`.
-- Release Please owns version bumps, tags, and GitHub Releases. Follow
-  `.github/RELEASING.md`, and do not rename `.github/workflows/release.yml`
-  without updating the npm trusted publisher.
+- Release Please owns version bumps, tags, and GitHub Releases. Do not rename
+  `.github/workflows/release.yml` without updating the npm trusted publisher.
