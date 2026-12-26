@@ -15,6 +15,9 @@ type ToolHandler = (input: Input) => Promise<unknown>;
 const id = z.union([z.string().min(1), z.number().int().nonnegative()]);
 const numericId = z.number().int().positive();
 const ids = z.array(id).min(1);
+// ytptube lists a task's whole channel or playlist before it answers, and by
+// default allows that extraction at least 70 seconds.
+const ARCHIVE_TASK_TIMEOUT_MS = 300_000;
 // ytptube treats a filter with no status name, such as "!" or ",", as no filter
 // and would select every record. KNOWN_STATUSES lists the status names ytptube
 // records carry.
@@ -51,6 +54,12 @@ const statusFilter = z
     `status must name a status; exclusions must be one of: ${KNOWN_STATUSES.join(", ")}`,
   )
   .optional();
+// One archive line: an extractor name, a space, and a video ID. A line break
+// would write extra entries to the archive file.
+const archiveId = z
+  .string()
+  .trim()
+  .regex(/^\S+ .*\S$/, 'Must be one archive ID such as "youtube VIDEO_ID"');
 const page = z.number().int().min(1).optional();
 const perPage = z.number().int().min(1).max(200).optional();
 const downloadExtras = z
@@ -374,6 +383,16 @@ export function createServer(
     true,
   );
   register(
+    "ytptube_set_queue_paused",
+    "Pause or resume the whole download queue. Pausing holds downloads that have not started; active downloads continue. Returns an error if the queue is already in the requested state.",
+    { paused: z.boolean() },
+    ({ paused }) =>
+      call(paused ? "/api/system/pause" : "/api/system/resume", {
+        method: "POST",
+      }),
+    true,
+  );
+  register(
     "ytptube_clear_history",
     "Delete queue/history records selected by IDs or a status filter; media deletion is opt-in. Status filters for type done use finished, error, cancelled, skip, not_live; for type queue they use preparing, downloading, postprocessing.",
     {
@@ -416,6 +435,41 @@ export function createServer(
       }),
   );
   register(
+    "ytptube_get_archive_ids",
+    "Look up the download archive IDs for video URLs without downloading or archiving them. A URL that has no recognizable ID returns a null archive_id.",
+    { urls: z.array(httpUrl).min(1) },
+    ({ urls }) =>
+      call("/api/yt-dlp/archive_id", { method: "POST", body: urls }),
+  );
+  register(
+    "ytptube_add_archive_ids",
+    "Add specific archive IDs to a preset's download archive so those videos are skipped from then on, even if they were never downloaded. Get IDs from ytptube_get_archive_ids.",
+    {
+      preset: z.string().min(1),
+      ids: z.array(archiveId).min(1),
+    },
+    async ({ preset, ids }) => {
+      try {
+        return await call("/api/archiver", {
+          method: "POST",
+          body: { preset, items: ids },
+        });
+      } catch (error) {
+        // ytptube answers 304 when it added nothing, which also covers a failed
+        // archive write.
+        if (error instanceof YtptubeApiError && error.status === 304)
+          return {
+            status: false,
+            message:
+              "No IDs were added. They are probably archived already; use ytptube_list_archive to confirm.",
+          };
+        throw error;
+      }
+    },
+    true,
+    true,
+  );
+  register(
     "ytptube_set_history_archive",
     "Archive or unarchive a history item using its configured archive file.",
     {
@@ -425,6 +479,18 @@ export function createServer(
     ({ id, archived }) =>
       call(`/api/history/${pathId(id)}/archive`, {
         method: archived ? "POST" : "DELETE",
+      }),
+    true,
+    true,
+  );
+  register(
+    "ytptube_archive_task_items",
+    "Mark every video that a scheduled task's channel or playlist URL lists as downloaded in its download archive, including videos that were never downloaded; ytptube rejects single-video URLs. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
+    { id: numericId },
+    ({ id }) =>
+      call(`/api/tasks/${pathId(id)}/mark`, {
+        method: "POST",
+        minTimeoutMs: ARCHIVE_TASK_TIMEOUT_MS,
       }),
     true,
     true,
@@ -513,6 +579,40 @@ export function createServer(
   );
 
   register(
+    "ytptube_list_conditions",
+    "List download conditions with pagination. Their names are the values that ignore_conditions accepts.",
+    { page, per_page: perPage },
+    (input) =>
+      call("/api/conditions", { query: input as RequestOptions["query"] }),
+  );
+  register(
+    "ytptube_get_condition",
+    "Read a download condition by numeric ID.",
+    { id: numericId },
+    ({ id }) => call(`/api/conditions/${pathId(id)}`),
+  );
+  register(
+    "ytptube_test_condition",
+    "Test whether a condition filter expression matches a URL, without saving the condition or queuing a download. Returns only the match status; use ytptube_inspect_url to see the video's fields.",
+    {
+      url: httpUrl,
+      condition: z.string().trim().min(1),
+      preset: z.string().min(1).optional(),
+    },
+    async (input) => {
+      const reply = (await call("/api/conditions/test", {
+        method: "POST",
+        body: input,
+      })) as Input | null;
+      if (typeof reply?.status !== "boolean")
+        throw new Error("ytptube returned no condition test result");
+      const { status, condition } = reply;
+      // The reply also carries the video's full metadata, which is very large.
+      return { status, condition };
+    },
+  );
+
+  register(
     "ytptube_list_presets",
     "List download presets with pagination and sorting.",
     {
@@ -597,6 +697,15 @@ export function createServer(
     "Read a Toolbox job by numeric ID, including its progress, result, and log.",
     { id: numericId },
     ({ id }) => call(`/api/toolbox/jobs/${pathId(id)}`),
+  );
+  register(
+    "ytptube_cancel_toolbox_job",
+    "Cancel a queued or running Toolbox job by numeric ID. A running job may still show as running until it stops; a finished job is returned unchanged.",
+    { id: numericId },
+    ({ id }) =>
+      call(`/api/toolbox/jobs/${pathId(id)}/cancel`, { method: "POST" }),
+    true,
+    true,
   );
 
   return server;

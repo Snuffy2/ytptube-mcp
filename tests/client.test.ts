@@ -148,6 +148,40 @@ describe("YtptubeClient", () => {
     });
   });
 
+  it.each([
+    [10, 50, 50],
+    [50, 10, 50],
+  ])(
+    "with a %i ms timeout and a %i ms request minimum, times out at %i ms",
+    async (timeoutMs, minTimeoutMs, expectedMs) => {
+      vi.useFakeTimers();
+      try {
+        let signal: AbortSignal | null | undefined;
+        const fetchImpl = vi.fn<typeof fetch>().mockImplementation(
+          (_url, init) =>
+            new Promise((_resolve, reject) => {
+              signal = init?.signal;
+              signal?.addEventListener("abort", () => reject(signal?.reason), {
+                once: true,
+              });
+            }),
+        );
+        const client = new YtptubeClient(config({ timeoutMs }), fetchImpl);
+
+        const timedOut = expect(
+          client.request("tasks/7/mark", { method: "POST", minTimeoutMs }),
+        ).rejects.toMatchObject({ code: "TIMEOUT" });
+        await vi.advanceTimersByTimeAsync(expectedMs - 1);
+        expect(signal?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+
+        await timedOut;
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("keeps the timeout active while consuming the response body", async () => {
     vi.useFakeTimers();
     try {
