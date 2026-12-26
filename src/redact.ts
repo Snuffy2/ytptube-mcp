@@ -29,12 +29,14 @@ const COOKIE_HEADER = /(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gi;
 
 // yt-dlp's password and two-factor options in arbitrary text such as logs. yt-dlp
 // messages also name them in prose ("use the --video-password option"), so a
-// following "and", "or", or "option" is not treated as a value. A lone ":" or "="
-// before whitespace is an assignment for SECRET_ASSIGNMENT. In JSON-encoded text
-// a serialized escape such as "\n" stands for whitespace.
+// following "and", "or", or "option" is not treated as a value. A ":" or "=" after
+// the option is an assignment, with or without whitespace around it, and is
+// redacted here. Whitespace alone is a separator only when the next word is not a
+// new option line ("-f" after a newline) and not a quote that closes a JSON string
+// after a serialized escape such as "\n", which stands for whitespace in JSON text.
 const CLI_WHITESPACE = String.raw`(?:\s|\\+[nrt])`;
 const CLI_SECRET_IN_TEXT = new RegExp(
-  String.raw`((?:(?<![\w-])|(?<=\\[nrt]))--(?:(?:video-|ap-|client-certificate-)?password|twofactor)(?:=(?=\S)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=](?!\S))))(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*`,
+  String.raw`((?:(?<![\w-])|(?<=\\[nrt]))--(?:(?:video-|ap-|client-certificate-)?password|twofactor)(?:${CLI_WHITESPACE}*[:=]${CLI_WHITESPACE}*(?!${CLI_WHITESPACE}|$)|${CLI_WHITESPACE}+(?!${CLI_WHITESPACE}|$|(?:and|or|options?)[.,;]?(?:${CLI_WHITESPACE}|$)|[:=])(?!(?<=(?:[\n\r]|\\+[nr])[^\S\n]*)-)))(?!(?<=\\[nrt])")(?!\[REDACTED\])(?:(\\*["'])(?:[^]*?(?<!\\)\2|[^\r\n]*))?(?:\\+(?!["'\\])|[^\s"'\\])*`,
   "g",
 );
 
@@ -64,17 +66,18 @@ function redactCli(value: string): string {
   let argumentFollows = false;
   return value.replace(SHELL_WORD, (word, comment?: string, body?: string) => {
     if (comment !== undefined) return comment + redactCli(body ?? "");
+    const bare = word.replace(/["'\\]/g, "");
     if (valueExpected) {
       // A lone separator keeps the value pending: "--password = hunter2".
       if (word === ":" || word === "=") return word;
-      valueExpected = false;
+      // A long secret option cannot be the value: redact it and keep the value pending.
+      valueExpected = CLI_SECRET_LONG.test(bare);
       return "[REDACTED]";
     }
     if (argumentFollows) {
       argumentFollows = false;
       return word;
     }
-    const bare = word.replace(/["'\\]/g, "");
     if (ARGUMENT_OPTION.test(bare)) {
       argumentFollows = true;
       return word;
@@ -83,8 +86,12 @@ function redactCli(value: string): string {
       CLI_SECRET_SHORT.exec(bare))?.[0];
     if (option === undefined) return word;
     if (option === bare) {
-      valueExpected = true;
-      return word;
+      // "--password=" takes the next word only when its "=" ends the raw word;
+      // "--password=''" is an explicit empty value.
+      if (!bare.endsWith("=") || word.endsWith("=")) {
+        valueExpected = true;
+        return word;
+      }
     }
     return `${option}[REDACTED]`;
   });

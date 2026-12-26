@@ -138,11 +138,23 @@ describe("redact", () => {
     ["--password: hunter2", "--password: [REDACTED]"],
     ["--video-password : hunter2", "--video-password : [REDACTED]"],
     ["--password = hunter2", "--password = [REDACTED]"],
+    ["--twofactor = 123456", "--twofactor = [REDACTED]"],
+    ["--twofactor: 123456", "--twofactor: [REDACTED]"],
   ])(
-    "keeps the value of a spaced or lone-separator password redacted: %s",
+    "keeps the value of a spaced or lone-separator password or two-factor option redacted: %s",
     (text, redacted) => {
       expect(redact(text)).toBe(redacted);
       expect(redact({ cli: text })).toEqual({ cli: redacted });
+    },
+  );
+
+  it.each([
+    ['--password ="hunter two"', "--password =[REDACTED]"],
+    ["--password :'hunter two'", "--password :[REDACTED]"],
+  ])(
+    "keeps a quoted value after a spaced assignment separator redacted in text: %s",
+    (text, redacted) => {
+      expect(redact(text)).toBe(redacted);
     },
   );
 
@@ -171,6 +183,13 @@ describe("redact", () => {
     expect(redact({ cli: "-u me -p #secret" })).toEqual({
       cli: "-u me -p [REDACTED]",
     });
+    expect(redact({ cli: "# needs --password\n-f best" })).toEqual({
+      cli: "# needs --password\n-f best",
+    });
+    const serializedComment = { cli: "# needs --password\n-f best" };
+    expect(redact(JSON.stringify(serializedComment))).toBe(
+      JSON.stringify(serializedComment),
+    );
   });
 
   it("redacts a password option after a serialized newline escape", () => {
@@ -190,6 +209,11 @@ describe("redact", () => {
     ["-2123456", "-2[REDACTED]"],
     ["--pass hunter2", "--pass [REDACTED]"],
     ["--password -hunter2", "--password [REDACTED]"],
+    ["--password=''", "--password=[REDACTED]"],
+    [
+      "--password= --video-password hunter2",
+      "--password= [REDACTED] [REDACTED]",
+    ],
     ["--password option", "--password [REDACTED]"],
     ['--password hunter"t w"\\ o', "--password [REDACTED]"],
     ['--password="hunter \\"two\\" x"', "--password=[REDACTED]"],
@@ -249,6 +273,7 @@ describe("redact", () => {
     "403 errors without --video-password or session cookie",
     "use the --video-password  option",
     "Missing value for --password\n",
+    '{"log":"Missing value for --password\\n","status":"safe"}',
   ])("leaves safe text unchanged: %s", (text) => {
     expect(redact({ title: text })).toEqual({ title: text });
   });
