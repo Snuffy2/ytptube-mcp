@@ -22,15 +22,16 @@ Ask your MCP client things such as:
 - "List my download presets."
 
 When you deliberately enable write access, it can also add downloads, manage
-the queue and history, update tasks and presets, mark a task's videos as
-downloaded, and generate metadata.
+the queue and history, update tasks and presets, mark videos as downloaded,
+cancel Toolbox jobs, and generate metadata.
 
 ## Features
 
 - **Safe by default** — `YTPTUBE_ALLOW_MUTATIONS=false` blocks every
   state-changing request before it reaches ytptube.
 - **Focused API access** — inspect health, configuration, queue/history,
-  archive entries, scheduled tasks, presets, Toolbox jobs, and recent logs.
+  archive entries, scheduled tasks, conditions, presets, Toolbox jobs, and
+  recent logs.
 - **Validated inputs** — download and task URLs must use HTTP or HTTPS; write
   tools reject raw yt-dlp CLI strings.
 - **Credential-aware** — authentication is optional and accepts a ytptube API
@@ -129,7 +130,8 @@ YTPTUBE_ALLOW_MUTATIONS=true
 ```
 
 The gate covers download additions, retries and requeues, queue controls,
-history and archive changes, task and preset changes, and metadata generation.
+history and archive changes, task and preset changes, Toolbox job cancellation,
+and metadata generation.
 Clearing history does not remove media unless the request explicitly asks for
 it.
 
@@ -168,6 +170,7 @@ request before contacting ytptube.
 | `ytptube_retry_history`      | Retry history items selected by IDs or a status filter.               | Yes      |
 | `ytptube_requeue_download`   | Move a queued or active download to the back of the queue, paused.    | Yes      |
 | `ytptube_queue_control`      | Start, pause, force-start, reorder, or cancel queued downloads.       | Yes      |
+| `ytptube_set_queue_paused`   | Pause or resume the whole queue; active downloads continue.           | Yes      |
 | `ytptube_clear_history`      | Delete selected queue/history records; media deletion is opt-in.      | Yes      |
 
 ### Archive and Metadata Tools
@@ -175,6 +178,8 @@ request before contacting ytptube.
 | Tool                             | Description                                                                                                        | Mutating |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- |
 | `ytptube_list_archive`           | List archive entries for a preset, optionally filtered by archive IDs.                                             | No       |
+| `ytptube_get_archive_ids`        | Look up the archive IDs for video URLs.                                                                            | No       |
+| `ytptube_add_archive_ids`        | Add specific archive IDs to a preset's archive so those videos are skipped.                                        | Yes      |
 | `ytptube_set_history_archive`    | Archive or unarchive a history item using its configured archive file.                                             | Yes      |
 | `ytptube_archive_task_items`     | Mark every video at a task's URL as downloaded, including ones never downloaded, so they are skipped from then on. | Yes      |
 | `ytptube_generate_task_metadata` | Generate task metadata, NFO, and image sidecar files.                                                              | Yes      |
@@ -190,6 +195,14 @@ request before contacting ytptube.
 | `ytptube_create_tasks`     | Create one or more scheduled tasks.                                  | Yes      |
 | `ytptube_patch_task`       | Partially update a scheduled task.                                   | Yes      |
 | `ytptube_update_task`      | Replace a scheduled task using the API PUT contract.                 | Yes      |
+
+### Condition Tools
+
+| Tool                      | Description                                                        | Mutating |
+| ------------------------- | ------------------------------------------------------------------ | -------- |
+| `ytptube_list_conditions` | List download conditions, whose names `ignore_conditions` accepts. | No       |
+| `ytptube_get_condition`   | Read a download condition by numeric ID.                           | No       |
+| `ytptube_test_condition`  | Test whether a filter expression matches a URL without saving it.  | No       |
 
 ### Preset Tools
 
@@ -208,6 +221,7 @@ request before contacting ytptube.
 | `ytptube_list_toolbox_tools` | List Toolbox tools, their availability, and option schemas. | No       |
 | `ytptube_list_toolbox_jobs`  | List Toolbox jobs, optionally filtered by status.           | No       |
 | `ytptube_get_toolbox_job`    | Read a Toolbox job's progress, result, and log.             | No       |
+| `ytptube_cancel_toolbox_job` | Cancel a queued or running Toolbox job.                     | Yes      |
 
 ### ytptube compatibility
 
@@ -223,9 +237,11 @@ listed ytptube version:
 
 ### Important limits
 
-- Toolbox access is read-only. The server does not submit, cancel, or define
-  Toolbox jobs, and preset tools do not accept `actions`. Updating a preset
-  leaves its saved actions in place.
+- Toolbox access is limited to reading and cancelling jobs. The server does not
+  submit or define Toolbox jobs, and preset tools do not accept `actions`.
+  Updating a preset leaves its saved actions in place.
+- Conditions are read-only. The server tests filter expressions but does not
+  create, change, or delete conditions.
 - Task URL inspection is a preview; ytptube does not offer a scheduled-task
   "run now" endpoint.
 - Global yt-dlp options are read-only through this server.
