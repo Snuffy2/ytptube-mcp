@@ -599,7 +599,10 @@ describe("YTPTube MCP tools", () => {
   );
 
   it.each([
-    ["No new items to mark as downloaded.", "could not write the archive file"],
+    [
+      "No new items to mark as downloaded.",
+      "This request marked nothing. Either every video is archived already, the URL listed no videos, or ytptube could not write the archive file",
+    ],
     ["Task 'x' items marked as downloaded.", "items marked as downloaded"],
   ])("reports the task archiving reply %j", async (message, expected) => {
     const { client, request } = await harness(true);
@@ -612,6 +615,43 @@ describe("YTPTube MCP tools", () => {
 
     expect(response.isError).toBe(false);
     expect(text(response)).toContain(expected);
+  });
+
+  it("says ytptube may still finish marking when the request times out", async () => {
+    const { client, request } = await harness(true);
+    request.mockRejectedValue(
+      new YtptubeApiError("YTPTube request timed out", undefined, "TIMEOUT"),
+    );
+
+    const response = await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(JSON.parse(text(response))).toMatchObject({
+      code: "TIMEOUT",
+      error: expect.stringContaining("may still finish marking"),
+    });
+  });
+
+  it("passes other archiving errors through unchanged", async () => {
+    const { client, request } = await harness(true);
+    request.mockRejectedValue(
+      new YtptubeApiError("Task '7' does not exist.", 404, "NOT_FOUND"),
+    );
+
+    const response = await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(JSON.parse(text(response))).toMatchObject({
+      code: "NOT_FOUND",
+      error: "Task '7' does not exist.",
+      status: 404,
+    });
   });
 
   it("tests a condition without returning the video metadata", async () => {

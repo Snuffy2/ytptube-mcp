@@ -505,16 +505,28 @@ export function createServer(
     "Mark every video that a scheduled task's channel or playlist URL lists as downloaded in its download archive, including videos that were never downloaded; ytptube rejects single-video URLs. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
     { id: numericId },
     async ({ id }) => {
-      const reply = (await call(`/api/tasks/${pathId(id)}/mark`, {
-        method: "POST",
-        minTimeoutMs: ARCHIVE_TASK_TIMEOUT_MS,
-      })) as Input | null;
+      let reply: Input | null;
+      try {
+        reply = (await call(`/api/tasks/${pathId(id)}/mark`, {
+          method: "POST",
+          minTimeoutMs: ARCHIVE_TASK_TIMEOUT_MS,
+        })) as Input | null;
+      } catch (error) {
+        // The client gave up waiting, but ytptube keeps marking after a disconnect.
+        if (error instanceof YtptubeApiError && error.code === "TIMEOUT")
+          throw new YtptubeApiError(
+            "YTPTube request timed out; ytptube may still finish marking this task's videos. Check ytptube_list_archive or ytptube_list_logs before retrying.",
+            undefined,
+            "TIMEOUT",
+          );
+        throw error;
+      }
       // ytptube also sends this message when the archive write fails.
       if (reply?.message === "No new items to mark as downloaded.")
         return {
           ...reply,
           message:
-            "Nothing was marked. Either every video is archived already, the URL listed no videos, or ytptube could not write the archive file; check ytptube_list_logs for a failed archive write.",
+            "This request marked nothing. Either every video is archived already, the URL listed no videos, or ytptube could not write the archive file; check ytptube_list_logs for a failed archive write.",
         };
       return reply;
     },
