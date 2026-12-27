@@ -560,36 +560,73 @@ describe("YTPTube MCP tools", () => {
     },
   );
 
+  it("reports a refused archive addition as an error", async () => {
+    const { client, request } = await harness(true);
+    request.mockRejectedValue(new YtptubeApiError("ytptube refused", 400));
+
+    const response = await client.callTool({
+      name: "ytptube_add_archive_ids",
+      arguments: { preset: "audio", ids: ["youtube video-1"] },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(text(response)).toContain("ytptube refused");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it.each([
-    [304, false, "No IDs were added"],
-    [400, true, "ytptube refused"],
+    [["youtube video-1", "generic a,b"], false, "archived already"],
+    [["youtube video-1"], true, "not in the archive: generic a,b."],
   ])(
-    "reports archive additions answered with HTTP %i",
-    async (status, isError, message) => {
+    "checks the archive when ytptube adds no IDs (archived: %j)",
+    async (items, isError, message) => {
       const { client, request } = await harness(true);
-      request.mockRejectedValue(new YtptubeApiError("ytptube refused", status));
+      request
+        .mockRejectedValueOnce(new YtptubeApiError("not modified", 304))
+        .mockResolvedValueOnce({ items });
 
       const response = await client.callTool({
         name: "ytptube_add_archive_ids",
-        arguments: { preset: "audio", ids: ["youtube video-1"] },
+        arguments: { preset: "audio", ids: ["youtube video-1", "generic a,b"] },
       });
 
       expect(response.isError).toBe(isError);
       expect(text(response)).toContain(message);
+      expect(request).toHaveBeenLastCalledWith("/api/archiver", {
+        query: { preset: "audio" },
+      });
     },
   );
 
+  it.each([
+    ["No new items to mark as downloaded.", "could not write the archive file"],
+    ["Task 'x' items marked as downloaded.", "items marked as downloaded"],
+  ])("reports the task archiving reply %j", async (message, expected) => {
+    const { client, request } = await harness(true);
+    request.mockResolvedValue({ message });
+
+    const response = await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(response.isError).toBe(false);
+    expect(text(response)).toContain(expected);
+  });
+
   it("tests a condition without returning the video metadata", async () => {
     const { client, request } = await harness(false);
-    request.mockResolvedValue({
-      status: true,
-      condition: "duration > 60",
-      data: { title: "large metadata" },
-    });
+    request
+      .mockResolvedValueOnce({ items: [{ name: "audio_only" }] })
+      .mockResolvedValueOnce({
+        status: true,
+        condition: "duration > 60",
+        data: { title: "large metadata" },
+      });
     const arguments_ = {
       url: "https://video.test/watch/1",
       condition: "duration > 60",
-      preset: "audio",
+      preset: "Audio Only",
     };
 
     const response = await client.callTool({
@@ -606,6 +643,47 @@ describe("YTPTube MCP tools", () => {
       condition: "duration > 60",
     });
   });
+
+  it("rejects an unknown preset before testing a condition", async () => {
+    const { client, request } = await harness(false);
+    request.mockResolvedValue({ items: [{ name: "audio_only" }] });
+
+    const response = await client.callTool({
+      name: "ytptube_test_condition",
+      arguments: {
+        url: "https://video.test/watch/1",
+        condition: "duration > 60",
+        preset: "audio",
+      },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(text(response)).toContain("Preset 'audio' does not exist");
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith("/api/presets", {
+      query: { per_page: 1000 },
+    });
+  });
+
+  it.each([null, "", { condition: "duration > 60" }])(
+    "reports condition test reply %j without a status as an error",
+    async (reply) => {
+      const { client, request } = await harness(false);
+      request.mockResolvedValue(reply);
+
+      const response = await client.callTool({
+        name: "ytptube_test_condition",
+        arguments: {
+          url: "https://video.test/watch/1",
+          condition: "duration > 60",
+        },
+      });
+
+      expect(response.isError).toBe(true);
+      expect(text(response)).toContain("no condition test result");
+      expect(request).toHaveBeenCalledOnce();
+    },
+  );
 
   it("requires task names and never forwards unsupported task fields", async () => {
     const { client, request } = await harness(true);

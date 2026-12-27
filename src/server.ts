@@ -144,6 +144,12 @@ const presetPatch = preset
     "changes must not be empty",
   );
 
+function replyItems(reply: unknown): unknown[] {
+  const items = (reply as Input | null)?.items;
+  if (!Array.isArray(items)) throw new Error("ytptube returned no item list");
+  return items;
+}
+
 function result(value: unknown, isError = false) {
   return {
     content: [
@@ -455,15 +461,26 @@ export function createServer(
           body: { preset, items: ids },
         });
       } catch (error) {
-        // ytptube answers 304 when it added nothing, which also covers a failed
-        // archive write.
-        if (error instanceof YtptubeApiError && error.status === 304)
-          return {
-            status: false,
-            message:
-              "No IDs were added. They are probably archived already; use ytptube_list_archive to confirm.",
-          };
-        throw error;
+        if (!(error instanceof YtptubeApiError) || error.status !== 304)
+          throw error;
+        // ytptube answers 304 both when every ID is already archived and when
+        // the archive write fails, so read the archive to tell them apart. Read
+        // all of it: its ID filter splits on commas, which IDs may contain.
+        const archived = new Set(
+          replyItems(
+            await call("/api/archiver", { query: { preset: String(preset) } }),
+          ),
+        );
+        const missing = (ids as string[]).filter((id) => !archived.has(id));
+        if (missing.length > 0)
+          throw new Error(
+            `ytptube added no IDs, and these are not in the archive: ${missing.join(", ")}. The archive file may not be writable; check ytptube_list_logs.`,
+          );
+        return {
+          status: false,
+          message:
+            "No IDs were added because all of them are archived already.",
+        };
       }
     },
     true,
@@ -487,11 +504,20 @@ export function createServer(
     "ytptube_archive_task_items",
     "Mark every video that a scheduled task's channel or playlist URL lists as downloaded in its download archive, including videos that were never downloaded; ytptube rejects single-video URLs. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
     { id: numericId },
-    ({ id }) =>
-      call(`/api/tasks/${pathId(id)}/mark`, {
+    async ({ id }) => {
+      const reply = (await call(`/api/tasks/${pathId(id)}/mark`, {
         method: "POST",
         minTimeoutMs: ARCHIVE_TASK_TIMEOUT_MS,
-      }),
+      })) as Input | null;
+      // ytptube also sends this message when the archive write fails.
+      if (reply?.message === "No new items to mark as downloaded.")
+        return {
+          ...reply,
+          message:
+            "Nothing was marked. Either every video is archived already, the URL listed no videos, or ytptube could not write the archive file; check ytptube_list_logs for a failed archive write.",
+        };
+      return reply;
+    },
     true,
     true,
   );
@@ -600,6 +626,22 @@ export function createServer(
       preset: z.string().min(1).optional(),
     },
     async (input) => {
+      const { preset } = input;
+      if (typeof preset === "string") {
+        // ytptube silently ignores an unknown preset here. Match names the way
+        // it does: exactly, or lowercased with whitespace as underscores.
+        const names = [
+          preset,
+          preset.trim().toLowerCase().replace(/\s+/g, "_"),
+        ];
+        const presets = replyItems(
+          await call("/api/presets", { query: { per_page: 1000 } }),
+        ) as Input[];
+        if (!presets.some(({ name }) => names.includes(String(name))))
+          throw new Error(
+            `Preset '${preset}' does not exist; use ytptube_list_presets to see the names.`,
+          );
+      }
       const reply = (await call("/api/conditions/test", {
         method: "POST",
         body: input,
