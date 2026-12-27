@@ -16,6 +16,8 @@ export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
+  /** Raises the configured timeout for a slow endpoint; never lowers it. */
+  minTimeoutMs?: number;
 }
 
 export class YtptubeClient {
@@ -54,7 +56,10 @@ export class YtptubeClient {
       else headers.set("Authorization", `Basic ${credential}`);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    const timer = setTimeout(
+      () => controller.abort(),
+      Math.max(this.config.timeoutMs, options.minTimeoutMs ?? 0),
+    );
     try {
       const response = await this.fetchImpl(url, {
         method: options.method ?? "GET",

@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { YtptubeClient } from "../src/client.js";
+import { YtptubeApiError, type YtptubeClient } from "../src/client.js";
 import type { Config } from "../src/config.js";
 import { createServer } from "../src/server.js";
 
@@ -69,8 +69,15 @@ describe("YTPTube MCP tools", () => {
       ["ytptube_retry_history", { ids: ["7"] }],
       ["ytptube_requeue_download", { id: "7" }],
       ["ytptube_queue_control", { action: "pause", ids: ["7"] }],
+      ["ytptube_set_queue_paused", { paused: true }],
       ["ytptube_clear_history", { type: "done", ids: ["7"] }],
+      [
+        "ytptube_add_archive_ids",
+        { preset: "audio", ids: ["youtube video-1"] },
+      ],
+      ["ytptube_cancel_toolbox_job", { id: 7 }],
       ["ytptube_set_history_archive", { id: "7", archived: true }],
+      ["ytptube_archive_task_items", { id: 7 }],
       ["ytptube_generate_task_metadata", { id: 7 }],
       ["ytptube_generate_history_nfo", { id: 7 }],
       [
@@ -188,6 +195,30 @@ describe("YTPTube MCP tools", () => {
       "/api/history/a%2Fb/requeue",
       undefined,
     ],
+    [
+      "ytptube_set_queue_paused",
+      { paused: true },
+      "/api/system/pause",
+      undefined,
+    ],
+    [
+      "ytptube_set_queue_paused",
+      { paused: false },
+      "/api/system/resume",
+      undefined,
+    ],
+    [
+      "ytptube_add_archive_ids",
+      { preset: "audio", ids: [" youtube video-1 "] },
+      "/api/archiver",
+      { preset: "audio", items: ["youtube video-1"] },
+    ],
+    [
+      "ytptube_cancel_toolbox_job",
+      { id: 7 },
+      "/api/toolbox/jobs/7/cancel",
+      undefined,
+    ],
   ])(
     "sends %s %j as one server-side request",
     async (name, arguments_, path, body) => {
@@ -256,6 +287,19 @@ describe("YTPTube MCP tools", () => {
     ],
     ["ytptube_list_toolbox_tools", {}, "/api/toolbox/tools", undefined],
     ["ytptube_get_toolbox_job", { id: 7 }, "/api/toolbox/jobs/7", undefined],
+    [
+      "ytptube_list_conditions",
+      { page: 2 },
+      "/api/conditions",
+      { query: { page: 2 } },
+    ],
+    ["ytptube_get_condition", { id: 7 }, "/api/conditions/7", undefined],
+    [
+      "ytptube_get_archive_ids",
+      { urls: ["https://video.test/watch/1"] },
+      "/api/yt-dlp/archive_id",
+      { method: "POST", body: ["https://video.test/watch/1"] },
+    ],
   ])(
     "maps read-only %s inputs with mutations disabled",
     async (name, arguments_, path, options) => {
@@ -486,6 +530,201 @@ describe("YTPTube MCP tools", () => {
     });
   });
 
+  it("archives task items with one long-running request", async () => {
+    const { client, request } = await harness(true);
+
+    await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith("/api/tasks/7/mark", {
+      method: "POST",
+      minTimeoutMs: 300_000,
+    });
+  });
+
+  it.each(["video-1", "youtube video-1\nyoutube video-2"])(
+    "rejects malformed archive ID %j without a request",
+    async (archiveId) => {
+      const { client, request } = await harness(true);
+
+      const response = await client.callTool({
+        name: "ytptube_add_archive_ids",
+        arguments: { preset: "audio", ids: [archiveId] },
+      });
+
+      expect(response.isError).toBe(true);
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports a refused archive addition as an error", async () => {
+    const { client, request } = await harness(true);
+    request.mockRejectedValue(new YtptubeApiError("ytptube refused", 400));
+
+    const response = await client.callTool({
+      name: "ytptube_add_archive_ids",
+      arguments: { preset: "audio", ids: ["youtube video-1"] },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(text(response)).toContain("ytptube refused");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [["youtube video-1", "generic a,b"], false, "archived already"],
+    [["youtube video-1"], true, "not in the archive: generic a,b."],
+  ])(
+    "checks the archive when ytptube adds no IDs (archived: %j)",
+    async (items, isError, message) => {
+      const { client, request } = await harness(true);
+      request
+        .mockRejectedValueOnce(new YtptubeApiError("not modified", 304))
+        .mockResolvedValueOnce({ items });
+
+      const response = await client.callTool({
+        name: "ytptube_add_archive_ids",
+        arguments: { preset: "audio", ids: ["youtube video-1", "generic a,b"] },
+      });
+
+      expect(response.isError).toBe(isError);
+      expect(text(response)).toContain(message);
+      expect(request).toHaveBeenLastCalledWith("/api/archiver", {
+        query: { preset: "audio" },
+      });
+    },
+  );
+
+  it.each([
+    [
+      "No new items to mark as downloaded.",
+      "This request marked nothing. Either every video is archived already, the URL listed no videos, or ytptube could not write the archive file",
+    ],
+    ["Task 'x' items marked as downloaded.", "items marked as downloaded"],
+  ])("reports the task archiving reply %j", async (message, expected) => {
+    const { client, request } = await harness(true);
+    request.mockResolvedValue({ message });
+
+    const response = await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(response.isError).toBe(false);
+    expect(text(response)).toContain(expected);
+  });
+
+  it("says ytptube may still finish marking when the request times out", async () => {
+    const { client, request } = await harness(true);
+    request.mockRejectedValue(
+      new YtptubeApiError("YTPTube request timed out", undefined, "TIMEOUT"),
+    );
+
+    const response = await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(JSON.parse(text(response))).toMatchObject({
+      code: "TIMEOUT",
+      error: expect.stringContaining("may still finish marking"),
+    });
+  });
+
+  it("passes other archiving errors through unchanged", async () => {
+    const { client, request } = await harness(true);
+    request.mockRejectedValue(
+      new YtptubeApiError("Task '7' does not exist.", 404, "NOT_FOUND"),
+    );
+
+    const response = await client.callTool({
+      name: "ytptube_archive_task_items",
+      arguments: { id: 7 },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(JSON.parse(text(response))).toMatchObject({
+      code: "NOT_FOUND",
+      error: "Task '7' does not exist.",
+      status: 404,
+    });
+  });
+
+  it("tests a condition without returning the video metadata", async () => {
+    const { client, request } = await harness(false);
+    request
+      .mockResolvedValueOnce({ items: [{ name: "audio_only" }] })
+      .mockResolvedValueOnce({
+        status: true,
+        condition: "duration > 60",
+        data: { title: "large metadata" },
+      });
+    const arguments_ = {
+      url: "https://video.test/watch/1",
+      condition: "duration > 60",
+      preset: "Audio Only",
+    };
+
+    const response = await client.callTool({
+      name: "ytptube_test_condition",
+      arguments: arguments_,
+    });
+
+    expect(request).toHaveBeenCalledWith("/api/conditions/test", {
+      method: "POST",
+      body: arguments_,
+    });
+    expect(JSON.parse(text(response))).toEqual({
+      status: true,
+      condition: "duration > 60",
+    });
+  });
+
+  it("rejects an unknown preset before testing a condition", async () => {
+    const { client, request } = await harness(false);
+    request.mockResolvedValue({ items: [{ name: "audio_only" }] });
+
+    const response = await client.callTool({
+      name: "ytptube_test_condition",
+      arguments: {
+        url: "https://video.test/watch/1",
+        condition: "duration > 60",
+        preset: "audio",
+      },
+    });
+
+    expect(response.isError).toBe(true);
+    expect(text(response)).toContain("Preset 'audio' does not exist");
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith("/api/presets", {
+      query: { per_page: 1000 },
+    });
+  });
+
+  it.each([null, "", { condition: "duration > 60" }])(
+    "reports condition test reply %j without a status as an error",
+    async (reply) => {
+      const { client, request } = await harness(false);
+      request.mockResolvedValue(reply);
+
+      const response = await client.callTool({
+        name: "ytptube_test_condition",
+        arguments: {
+          url: "https://video.test/watch/1",
+          condition: "duration > 60",
+        },
+      });
+
+      expect(response.isError).toBe(true);
+      expect(text(response)).toContain("no condition test result");
+      expect(request).toHaveBeenCalledOnce();
+    },
+  );
+
   it("requires task names and never forwards unsupported task fields", async () => {
     const { client, request } = await harness(true);
 
@@ -599,6 +838,7 @@ describe("YTPTube MCP tools", () => {
   );
 
   it.each([
+    "ytptube_archive_task_items",
     "ytptube_generate_task_metadata",
     "ytptube_patch_task",
     "ytptube_update_task",
@@ -624,6 +864,9 @@ describe("YTPTube MCP tools", () => {
     "ytptube_retry_history",
     "ytptube_requeue_download",
     "ytptube_set_history_archive",
+    "ytptube_add_archive_ids",
+    "ytptube_archive_task_items",
+    "ytptube_cancel_toolbox_job",
     "ytptube_generate_history_nfo",
   ])("publishes %s as potentially destructive", async (name) => {
     const { client } = await harness(false);

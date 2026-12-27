@@ -15,6 +15,9 @@ type ToolHandler = (input: Input) => Promise<unknown>;
 const id = z.union([z.string().min(1), z.number().int().nonnegative()]);
 const numericId = z.number().int().positive();
 const ids = z.array(id).min(1);
+// ytptube lists a task's whole channel or playlist before it answers, and by
+// default allows that extraction at least 70 seconds.
+const ARCHIVE_TASK_TIMEOUT_MS = 300_000;
 // ytptube treats a filter with no status name, such as "!" or ",", as no filter
 // and would select every record. KNOWN_STATUSES lists the status names ytptube
 // records carry.
@@ -51,6 +54,12 @@ const statusFilter = z
     `status must name a status; exclusions must be one of: ${KNOWN_STATUSES.join(", ")}`,
   )
   .optional();
+// One archive line: an extractor name, a space, and a video ID. A line break
+// would write extra entries to the archive file.
+const archiveId = z
+  .string()
+  .trim()
+  .regex(/^\S+ .*\S$/, 'Must be one archive ID such as "youtube VIDEO_ID"');
 const page = z.number().int().min(1).optional();
 const perPage = z.number().int().min(1).max(200).optional();
 const downloadExtras = z
@@ -134,6 +143,12 @@ const presetPatch = preset
     (value) => Object.keys(value).length > 0,
     "changes must not be empty",
   );
+
+function replyItems(reply: unknown): unknown[] {
+  const items = (reply as Input | null)?.items;
+  if (!Array.isArray(items)) throw new Error("ytptube returned no item list");
+  return items;
+}
 
 function result(value: unknown, isError = false) {
   return {
@@ -374,6 +389,16 @@ export function createServer(
     true,
   );
   register(
+    "ytptube_set_queue_paused",
+    "Pause or resume the whole download queue. Pausing holds downloads that have not started; active downloads continue. Returns an error if the queue is already in the requested state.",
+    { paused: z.boolean() },
+    ({ paused }) =>
+      call(paused ? "/api/system/pause" : "/api/system/resume", {
+        method: "POST",
+      }),
+    true,
+  );
+  register(
     "ytptube_clear_history",
     "Delete queue/history records selected by IDs or a status filter; media deletion is opt-in. Status filters for type done use finished, error, cancelled, skip, not_live; for type queue they use preparing, downloading, postprocessing.",
     {
@@ -416,6 +441,52 @@ export function createServer(
       }),
   );
   register(
+    "ytptube_get_archive_ids",
+    "Look up the download archive IDs for video URLs without downloading or archiving them. A URL that has no recognizable ID returns a null archive_id.",
+    { urls: z.array(httpUrl).min(1) },
+    ({ urls }) =>
+      call("/api/yt-dlp/archive_id", { method: "POST", body: urls }),
+  );
+  register(
+    "ytptube_add_archive_ids",
+    "Add specific archive IDs to a preset's download archive so those videos are skipped from then on, even if they were never downloaded. Get IDs from ytptube_get_archive_ids.",
+    {
+      preset: z.string().min(1),
+      ids: z.array(archiveId).min(1),
+    },
+    async ({ preset, ids }) => {
+      try {
+        return await call("/api/archiver", {
+          method: "POST",
+          body: { preset, items: ids },
+        });
+      } catch (error) {
+        if (!(error instanceof YtptubeApiError) || error.status !== 304)
+          throw error;
+        // ytptube answers 304 both when every ID is already archived and when
+        // the archive write fails, so read the archive to tell them apart. Read
+        // all of it: its ID filter splits on commas, which IDs may contain.
+        const archived = new Set(
+          replyItems(
+            await call("/api/archiver", { query: { preset: String(preset) } }),
+          ),
+        );
+        const missing = (ids as string[]).filter((id) => !archived.has(id));
+        if (missing.length > 0)
+          throw new Error(
+            `ytptube added no IDs, and these are not in the archive: ${missing.join(", ")}. The archive file may not be writable; check ytptube_list_logs.`,
+          );
+        return {
+          status: false,
+          message:
+            "No IDs were added because all of them are archived already.",
+        };
+      }
+    },
+    true,
+    true,
+  );
+  register(
     "ytptube_set_history_archive",
     "Archive or unarchive a history item using its configured archive file.",
     {
@@ -426,6 +497,39 @@ export function createServer(
       call(`/api/history/${pathId(id)}/archive`, {
         method: archived ? "POST" : "DELETE",
       }),
+    true,
+    true,
+  );
+  register(
+    "ytptube_archive_task_items",
+    "Mark every video that a scheduled task's channel or playlist URL lists as downloaded in its download archive, including videos that were never downloaded; ytptube rejects single-video URLs. Nothing is downloaded, and all of those videos are skipped from then on. Large channels or playlists can take a while, and a timeout does not stop the marking.",
+    { id: numericId },
+    async ({ id }) => {
+      let reply: Input | null;
+      try {
+        reply = (await call(`/api/tasks/${pathId(id)}/mark`, {
+          method: "POST",
+          minTimeoutMs: ARCHIVE_TASK_TIMEOUT_MS,
+        })) as Input | null;
+      } catch (error) {
+        // The client gave up waiting, but ytptube keeps marking after a disconnect.
+        if (error instanceof YtptubeApiError && error.code === "TIMEOUT")
+          throw new YtptubeApiError(
+            "YTPTube request timed out; ytptube may still finish marking this task's videos. Check ytptube_list_archive or ytptube_list_logs before retrying.",
+            undefined,
+            "TIMEOUT",
+          );
+        throw error;
+      }
+      // ytptube also sends this message when the archive write fails.
+      if (reply?.message === "No new items to mark as downloaded.")
+        return {
+          ...reply,
+          message:
+            "This request marked nothing. Either every video is archived already, the URL listed no videos, or ytptube could not write the archive file; check ytptube_list_logs for a failed archive write.",
+        };
+      return reply;
+    },
     true,
     true,
   );
@@ -513,6 +617,56 @@ export function createServer(
   );
 
   register(
+    "ytptube_list_conditions",
+    "List download conditions with pagination. Their names are the values that ignore_conditions accepts.",
+    { page, per_page: perPage },
+    (input) =>
+      call("/api/conditions", { query: input as RequestOptions["query"] }),
+  );
+  register(
+    "ytptube_get_condition",
+    "Read a download condition by numeric ID.",
+    { id: numericId },
+    ({ id }) => call(`/api/conditions/${pathId(id)}`),
+  );
+  register(
+    "ytptube_test_condition",
+    "Test whether a condition filter expression matches a URL, without saving the condition or queuing a download. Returns only the match status; use ytptube_inspect_url to see the video's fields.",
+    {
+      url: httpUrl,
+      condition: z.string().trim().min(1),
+      preset: z.string().min(1).optional(),
+    },
+    async (input) => {
+      const { preset } = input;
+      if (typeof preset === "string") {
+        // ytptube silently ignores an unknown preset here. Match names the way
+        // it does: exactly, or lowercased with whitespace as underscores.
+        const names = [
+          preset,
+          preset.trim().toLowerCase().replace(/\s+/g, "_"),
+        ];
+        const presets = replyItems(
+          await call("/api/presets", { query: { per_page: 1000 } }),
+        ) as Input[];
+        if (!presets.some(({ name }) => names.includes(String(name))))
+          throw new Error(
+            `Preset '${preset}' does not exist; use ytptube_list_presets to see the names.`,
+          );
+      }
+      const reply = (await call("/api/conditions/test", {
+        method: "POST",
+        body: input,
+      })) as Input | null;
+      if (typeof reply?.status !== "boolean")
+        throw new Error("ytptube returned no condition test result");
+      const { status, condition } = reply;
+      // The reply also carries the video's full metadata, which is very large.
+      return { status, condition };
+    },
+  );
+
+  register(
     "ytptube_list_presets",
     "List download presets with pagination and sorting.",
     {
@@ -597,6 +751,15 @@ export function createServer(
     "Read a Toolbox job by numeric ID, including its progress, result, and log.",
     { id: numericId },
     ({ id }) => call(`/api/toolbox/jobs/${pathId(id)}`),
+  );
+  register(
+    "ytptube_cancel_toolbox_job",
+    "Cancel a queued or running Toolbox job by numeric ID. A running job may still show as running until it stops; a finished job is returned unchanged.",
+    { id: numericId },
+    ({ id }) =>
+      call(`/api/toolbox/jobs/${pathId(id)}/cancel`, { method: "POST" }),
+    true,
+    true,
   );
 
   return server;
